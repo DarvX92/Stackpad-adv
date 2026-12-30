@@ -1,0 +1,35 @@
+name: Build StackPad
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: pip install -U platformio
+
+      - name: Build firmware (cardputer-adv)
+        run: pio run -e cardputer-adv
+
+      - name: Prepare StackPad.bin
+        run: cp .pio/build/cardputer-adv/firmware.bin StackPad.bin
+
+      - name: Upload StackPad.bin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StackPad-bin
+          path: StackPad.bin
