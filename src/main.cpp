@@ -30,6 +30,11 @@ static constexpr uint32_t DOUBLE_SHIFT_MS    = 450;
 static constexpr uint32_t REPEAT_DELAY_MS    = 400;
 static constexpr uint32_t REPEAT_RATE_MS     = 65;
 static constexpr uint32_t OSD_DURATION_MS    = 1200;
+static constexpr uint32_t BAT_POLL_MS        = 15000;
+static constexpr uint32_t DIM_WARN_MS        = 10000;
+
+static constexpr uint32_t CPU_FREQ_ACTIVE    = 160;
+static constexpr uint32_t CPU_FREQ_SLEEP     = 80;
 
 static constexpr uint8_t BRIGHTNESS_LEVELS[] = { 45, 80, 120, 170, 215, 255 };
 static constexpr int     NUM_BRIGHTNESS      = sizeof(BRIGHTNESS_LEVELS) / sizeof(BRIGHTNESS_LEVELS[0]);
@@ -38,6 +43,13 @@ static constexpr int     NUM_BRIGHTNESS      = sizeof(BRIGHTNESS_LEVELS) / sizeo
 static constexpr uint8_t VOL_LEVELS[] = { 0, 38, 72, 112, 158, 210 };
 static constexpr int     NUM_VOL      = sizeof(VOL_LEVELS) / sizeof(VOL_LEVELS[0]);
 
+// Timeout schermo (0 = MAI)
+static constexpr uint32_t TIMEOUT_MS[]    = { 30000UL, 60000UL, 120000UL, 300000UL, 600000UL, 0UL };
+static constexpr const char* TIMEOUT_LBL[] = { "30s", "1m", "2m", "5m", "10m", "MAI" };
+static constexpr int      NUM_TIMEOUT     = sizeof(TIMEOUT_MS) / sizeof(TIMEOUT_MS[0]);
+
+static constexpr int OPT_COUNT = 7;
+
 // Motore Foley procedurale
 static constexpr uint32_t SFX_RATE        = 16000;
 static constexpr int      SFX_MAX_SAMPLES = 2880; // 180 ms max @ 16 kHz
@@ -45,24 +57,28 @@ static constexpr int      SFX_SLOTS       = 3;
 static constexpr float    PI_F            = 3.14159265f;
 
 // USB HID codes
-static constexpr uint8_t HID_8         = 0x25;
-static constexpr uint8_t HID_9         = 0x26;
-static constexpr uint8_t HID_0         = 0x27;
-static constexpr uint8_t HID_ENTER     = 0x28;
-static constexpr uint8_t HID_ESC       = 0x29;
-static constexpr uint8_t HID_BACKSPACE = 0x2A;
-static constexpr uint8_t HID_TAB       = 0x2B;
-static constexpr uint8_t HID_SPACE     = 0x2C;
-static constexpr uint8_t HID_MINUS     = 0x2D;
-static constexpr uint8_t HID_EQUAL     = 0x2E;
-static constexpr uint8_t HID_SEMICOLON = 0x33;
-static constexpr uint8_t HID_GRAVE     = 0x35;
-static constexpr uint8_t HID_COMMA     = 0x36;
-static constexpr uint8_t HID_DOT       = 0x37;
-static constexpr uint8_t HID_SLASH     = 0x38;
+static constexpr uint8_t HID_8           = 0x25;
+static constexpr uint8_t HID_9           = 0x26;
+static constexpr uint8_t HID_0           = 0x27;
+static constexpr uint8_t HID_ENTER       = 0x28;
+static constexpr uint8_t HID_ESC         = 0x29;
+static constexpr uint8_t HID_BACKSPACE   = 0x2A;
+static constexpr uint8_t HID_TAB         = 0x2B;
+static constexpr uint8_t HID_SPACE       = 0x2C;
+static constexpr uint8_t HID_MINUS       = 0x2D;
+static constexpr uint8_t HID_EQUAL       = 0x2E;
+static constexpr uint8_t HID_SEMICOLON   = 0x33;
+static constexpr uint8_t HID_GRAVE       = 0x35;
+static constexpr uint8_t HID_COMMA       = 0x36;
+static constexpr uint8_t HID_DOT         = 0x37;
+static constexpr uint8_t HID_SLASH       = 0x38;
+static constexpr uint8_t HID_RIGHT_ARROW = 0x4F;
+static constexpr uint8_t HID_LEFT_ARROW  = 0x50;
+static constexpr uint8_t HID_DOWN_ARROW  = 0x51;
+static constexpr uint8_t HID_UP_ARROW    = 0x52;
 
 // ============================================================
-// PALETTE & STILE (Asfalto Opaco / Carta E-ink)
+// PALETTE & STILE (7 Temi Opachi / Riposanti)
 // ============================================================
 static constexpr uint16_t c565(uint32_t hex) {
     return (uint16_t)(((hex & 0xF80000) >> 8) | ((hex & 0x00FC00) >> 5) | ((hex & 0x0000F8) >> 3));
@@ -81,43 +97,75 @@ struct Palette {
     uint16_t tabs[5];
 };
 
-static const Palette PAL_DARK = {
-    c565(0x181A1D), // bg: antracite morbido
-    c565(0x23262B), // surface: card
-    c565(0x1E2125), // surfaceAlt: modal / popup / tray
-    c565(0x454A52), // line: bordi 1px
-    c565(0x32363D), // lineSoft: divisori tratteggiati
-    c565(0xD8D4CB), // text: avorio spento
-    c565(0x84888E), // textMuted
-    c565(0xDF5B2E), // accentDefault: arancio segnale
-    c565(0x181A1D), // onAccent: inchiostro scuro su accenti opachi
+static const Palette PALETTES[] = {
+    // 0: Asfalto Opaco
     {
-        c565(0xDF5B2E), // 0 Arancio
-        c565(0xC9A23C), // 1 Ocra
-        c565(0x64A36F), // 2 Salvia
-        c565(0x5288B8), // 3 Avio
-        c565(0x84888E)  // 4 Grigio
+        c565(0x181A1D), c565(0x23262B), c565(0x1E2125),
+        c565(0x454A52), c565(0x32363D),
+        c565(0xD8D4CB), c565(0x84888E),
+        c565(0xDF5B2E), c565(0x181A1D),
+        { c565(0xDF5B2E), c565(0xC9A23C), c565(0x64A36F), c565(0x5288B8), c565(0x84888E) }
+    },
+    // 1: Carta E-ink
+    {
+        c565(0xB9B5AC), c565(0xCBC7BE), c565(0xC1BDB4),
+        c565(0x7E7A70), c565(0x9D988E),
+        c565(0x232320), c565(0x5F5C55),
+        c565(0xC2461F), c565(0xDFDDD6),
+        { c565(0xC2461F), c565(0x9C781B), c565(0x3E7549), c565(0x33628C), c565(0x5F5C55) }
+    },
+    // 2: Ambra CRT
+    {
+        c565(0x14110E), c565(0x1F1A15), c565(0x1A1511),
+        c565(0x4E3F30), c565(0x33291F),
+        c565(0xE0A956), c565(0x8C6E42),
+        c565(0xD97828), c565(0x14110E),
+        { c565(0xD97828), c565(0xE0A956), c565(0x8EA356), c565(0x6D9499), c565(0x8C6E42) }
+    },
+    // 3: Verde Fosforo
+    {
+        c565(0x111915), c565(0x1A2620), c565(0x15201B),
+        c565(0x3B5446), c565(0x26382E),
+        c565(0xB8D6BC), c565(0x6D8C73),
+        c565(0x5FB37D), c565(0x111915),
+        { c565(0x5FB37D), c565(0xA6B856), c565(0x4FA38E), c565(0xC47A4E), c565(0x6D8C73) }
+    },
+    // 4: Notte Nordica
+    {
+        c565(0x161B22), c565(0x1F2630), c565(0x1A2029),
+        c565(0x3E4C5E), c565(0x2B3542),
+        c565(0xD4DCE6), c565(0x7C8B9E),
+        c565(0x5A9EC4), c565(0x161B22),
+        { c565(0x5A9EC4), c565(0xC4A05A), c565(0x5FA885), c565(0xC46A5A), c565(0x7C8B9E) }
+    },
+    // 5: Pergamena
+    {
+        c565(0xC8BEA8), c565(0xD6CEBC), c565(0xCFC6B2),
+        c565(0x8A7F6B), c565(0xABA08B),
+        c565(0x2E261E), c565(0x695D4F),
+        c565(0x8F3D38), c565(0xEAE4D6),
+        { c565(0x8F3D38), c565(0x9E7822), c565(0x456E4B), c565(0x385B7A), c565(0x695D4F) }
+    },
+    // 6: Oliva Militare
+    {
+        c565(0x1B1E18), c565(0x262A21), c565(0x20241C),
+        c565(0x4B5242), c565(0x343A2E),
+        c565(0xD5D0BE), c565(0x8A8775),
+        c565(0xC4A23E), c565(0x1B1E18),
+        { c565(0xC4A23E), c565(0xB86A42), c565(0x6C995F), c565(0x5C8594), c565(0x8A8775) }
     }
 };
 
-static const Palette PAL_LIGHT = {
-    c565(0xB9B5AC), // bg: tortora opaco
-    c565(0xCBC7BE), // surface: grigio-carta e-ink
-    c565(0xC1BDB4), // surfaceAlt
-    c565(0x7E7A70), // line
-    c565(0x9D988E), // lineSoft
-    c565(0x232320), // text: grafite
-    c565(0x5F5C55), // textMuted
-    c565(0xC2461F), // accentDefault: terracotta
-    c565(0xDFDDD6), // onAccent: carta chiara su accenti scuri
-    {
-        c565(0xC2461F), // 0 Arancio
-        c565(0x9C781B), // 1 Ocra
-        c565(0x3E7549), // 2 Salvia
-        c565(0x33628C), // 3 Avio
-        c565(0x5F5C55)  // 4 Grigio
-    }
+static const char* THEME_NAMES[] = {
+    "ASFALTO OPACO",
+    "CARTA E-INK",
+    "AMBRA CRT",
+    "VERDE FOSFORO",
+    "NOTTE NORDICA",
+    "PERGAMENA",
+    "OLIVA MILITARE"
 };
+static constexpr int NUM_THEMES = sizeof(PALETTES) / sizeof(PALETTES[0]);
 
 // ============================================================
 // STRUTTURE DATI & STATO GLOBALE
@@ -176,11 +224,12 @@ struct NoteItem {
 };
 
 struct Settings {
-    uint8_t theme     = 0;  // 0 = Asfalto Opaco, 1 = Carta E-ink
-    uint8_t brightIdx = 3;  // 0..5 (default ~67%)
-    uint8_t vertRot   = 0;  // 0 o 2
-    uint8_t volIdx    = 3;  // 0 = MUTO, 1..5
-    uint8_t lastVol   = 3;  // ultimo volume > 0 per toggle mute
+    uint8_t theme      = 0;  // 0..NUM_THEMES-1
+    uint8_t brightIdx  = 3;  // 0..5 (default ~67%)
+    uint8_t vertRot    = 0;  // 0 o 2
+    uint8_t volIdx     = 3;  // 0 = MUTO, 1..5
+    uint8_t lastVol    = 3;  // ultimo volume > 0 per toggle mute
+    uint8_t timeoutIdx = 1;  // 0..5 (default 1 = 1m)
 };
 
 struct WrapLine {
@@ -210,10 +259,15 @@ static const AccentEntry ACCENT_TABLE[] = {
 static constexpr int ACCENT_TABLE_LEN = sizeof(ACCENT_TABLE) / sizeof(ACCENT_TABLE[0]);
 
 // Istanza grafica e archiviazione
-static M5Canvas    canvas(&M5Cardputer.Display);
+static M5Canvas    canvas;
+static bool        canvasCreated = false;
 static Preferences prefs;
 static bool        sdAvailable = false;
 static bool        isVertical  = true;
+
+// Cache larghezze ASCII per font
+static uint8_t asciiWidthCache[4][128];
+static bool    fontCacheReady = false;
 
 // Audio Foley procedurale (ping-pong su 3 buffer statici)
 static int16_t  sfxBuf[SFX_SLOTS][SFX_MAX_SAMPLES];
@@ -235,12 +289,16 @@ static int        archScroll = 0;
 static int        noteListIdx = 0; // 0 = + NUOVA NOTA, 1..N = notes[i-1]
 static int        noteListScroll = 0;
 static int        optIdx = 0;
+static int        optScroll = 0;
 
-// Conferme, animazioni e HUD OSD su STACK
-static bool     archivePending = false;
+// Conferme, animazioni, dirty rendering & HUD OSD
+static bool     uiDirty          = true;
+static bool     prevCursorBlink  = true;
+static uint32_t cursorBlinkEpoch = 0;
+static bool     archivePending   = false;
 static uint32_t archivePendingAt = 0;
-static bool     delPending = false;
-static uint32_t delPendingAt = 0;
+static bool     delPending       = false;
+static uint32_t delPendingAt     = 0;
 static int      delPendingTarget = -1;
 
 static char     osdLabel[16] = "";
@@ -248,12 +306,19 @@ static int      osdVal       = 0;
 static int      osdMax       = 0;
 static uint32_t osdUntilMs   = 0;
 
-static float    animSlideX = 0.0f;
-static float    animArchY  = 0.0f;
-static uint32_t lastFrameMs = 0;
+static float    animSlideX   = 0.0f;
+static float    animArchY    = 0.0f;
+static float    trayProgress = 0.0f; // 0.0 = chiuso (STACK), 1.0 = aperto (TRAY)
+static uint32_t lastFrameMs  = 0;
+
+// Power management & timeout schermo
+static uint32_t lastActivityMs  = 0;
+static bool     screenDimmed    = false;
+static bool     screenAsleep    = false;
+static bool     waitWakeRelease = false;
 
 // Stato batteria
-static int      batLevel = 100;
+static int      batLevel  = 100;
 static uint32_t lastBatMs = 0;
 
 // Stato Editor (condiviso tra CARD_EDIT e NOTE_EDIT)
@@ -265,37 +330,41 @@ static String   editField0;    // Card: body | Note: title
 static String   editField1;    // Card: footer | Note: body
 static int      editCursor = 0;
 static int      editScroll = 0;
+static bool     navMode    = false; // Modalità navigazione cursore con Ctrl
 
 // Selettore colore (hold Opt in CARD_EDIT)
-static bool     colorPickerOpen = false;
-static int      colorPickerIdx  = 0;
+static bool     colorPickerOpen   = false;
+static int      colorPickerIdx    = 0;
 static bool     colorPickerCancel = false;
 
 // Shift / Caps
-static ShiftMode shiftMode = SHIFT_OFF;
-static bool      prevShiftDown = false;
+static ShiftMode shiftMode        = SHIFT_OFF;
+static bool      prevShiftDown    = false;
 static bool      shiftHadOtherKey = false;
-static uint32_t  lastShiftTapMs = 0;
+static uint32_t  lastShiftTapMs   = 0;
 
 // Popup accenti (hold lettera)
-static bool     holdActive = false;
-static bool     holdPopupOpen = false;
-static char     holdKeyLower = 0;
-static bool     holdWasUpper = false;
+static bool     holdActive      = false;
+static bool     holdPopupOpen   = false;
+static char     holdKeyLower    = 0;
+static bool     holdWasUpper    = false;
 static int      holdInsertedPos = 0;
-static int      holdEntryIdx = -1;
-static int      holdPopupIdx = 0;
-static uint32_t holdStartMs = 0;
+static int      holdEntryIdx    = -1;
+static int      holdPopupIdx    = 0;
+static uint32_t holdStartMs     = 0;
 
-// Hold Enter per salvare
-static bool     enterDown = false;
-static bool     enterSaveFired = false;
-static uint32_t enterStartMs = 0;
+// Hold Enter per salvare & debounce cambio schermata
+static bool     enterDown        = false;
+static bool     enterSaveFired   = false;
+static uint32_t enterStartMs     = 0;
+static bool     waitEnterRelease = false;
+static bool     waitSpaceRelease = false;
 
 // Tracking tasti frame precedente & ripetizione
 static std::vector<char>    prevChars;
 static std::vector<uint8_t> prevHids;
 static bool                 prevOptDown   = false;
+static bool                 prevCtrlDown  = false;
 static bool                 prevTabDown   = false;
 static bool                 prevDelDown   = false;
 static bool                 prevSpaceDown = false;
@@ -306,8 +375,17 @@ static uint32_t spaceRepeatAt = 0;
 static uint32_t arrowRepeatAt = 0;
 static char     heldArrowKey  = 0;
 
+static void renderCurrent();
+
 static const Palette& pal() {
-    return settings.theme == 1 ? PAL_LIGHT : PAL_DARK;
+    uint8_t idx = (settings.theme < NUM_THEMES) ? settings.theme : 0;
+    return PALETTES[idx];
+}
+
+static void resetCursorBlink(uint32_t now) {
+    cursorBlinkEpoch = now;
+    prevCursorBlink  = true;
+    uiDirty          = true;
 }
 
 // ============================================================
@@ -364,12 +442,12 @@ static inline float sfxNoise() {
     x ^= x >> 17;
     x ^= x << 5;
     sfxRng = x;
-    return (float)(int32_t)(x >> 8) / 8388608.0f; // circa [-1, 1]
+    return (float)(int32_t)(x >> 8) / 8388608.0f;
 }
 
 static inline float sfxRandUnit() {
     sfxNoise();
-    return (float)(sfxRng & 0xFFFFu) / 65535.0f; // [0, 1]
+    return (float)(sfxRng & 0xFFFFu) / 65535.0f;
 }
 
 static void applyVolume() {
@@ -381,17 +459,18 @@ static void showOsd(const char* label, int val, int maxVal) {
     osdVal = val;
     osdMax = maxVal;
     osdUntilMs = millis() + OSD_DURATION_MS;
+    uiDirty = true;
 }
 
 static void sfxFinalizeAndPlay(int16_t* buf, int len, float gain) {
     if (len < 16) return;
-    int fadeIn  = std::min(48, len / 6);   // ~3 ms
-    int fadeOut = std::min(112, len / 3);  // ~7 ms
+    int fadeIn  = std::min(48, len / 6);
+    int fadeOut = std::min(112, len / 3);
     for (int i = 0; i < len; i++) {
         float v = (buf[i] / 24000.0f) * gain;
         if (i < fadeIn)  v *= (float)i / (float)fadeIn;
         if (i >= len - fadeOut) v *= (float)(len - 1 - i) / (float)fadeOut;
-        v = v / (1.0f + 0.35f * fabsf(v)); // soft saturate
+        v = v / (1.0f + 0.35f * fabsf(v));
         int32_t s = (int32_t)(v * 23500.0f);
         if (s > 32700)  s = 32700;
         if (s < -32700) s = -32700;
@@ -416,7 +495,6 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
     switch (id) {
         case SFX_CARD_NEXT:
         case SFX_CARD_PREV: {
-            // Fruscio secco di cartoncino + micro-scatto sul bordo finale
             bool fwd = (id == SFX_CARD_NEXT);
             len = (int)((fwd ? 0.078f : 0.084f) * fs * (0.94f + 0.12f * sfxRandUnit()));
             if (len > SFX_MAX_SAMPLES) len = SFX_MAX_SAMPLES;
@@ -442,7 +520,6 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
                 float n = sfxNoise();
                 float sig = bp.process(n) * env * texture * 1.65f;
 
-                // Micro-snap della punta del cartoncino mentre si assesta
                 float snapT = t - 0.72f;
                 if (snapT > 0.0f && snapT < 0.12f) {
                     float sEnv = expf(-snapT * 52.0f);
@@ -450,12 +527,11 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
                 }
                 buf[i] = (int16_t)(sig * 24000.0f);
             }
-            gain = 0.95f;
+            gain = 0.45f;
             break;
         }
 
         case SFX_LIFT: {
-            // Lieve sfregamento verso l'alto (preavviso archiviazione / elimina)
             len = (int)(0.056f * fs);
             Biquad bp;
             for (int i = 0; i < len; i++) {
@@ -465,12 +541,11 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
                 float sig = bp.process(sfxNoise()) * env * 1.25f;
                 buf[i] = (int16_t)(sig * 24000.0f);
             }
-            gain = 0.72f;
+            gain = 0.42f;
             break;
         }
 
         case SFX_ARCHIVE: {
-            // Swish lungo della scheda che esce + colpetto ovattato di atterraggio
             len = (int)(0.168f * fs);
             if (len > SFX_MAX_SAMPLES) len = SFX_MAX_SAMPLES;
             Biquad bp, lp;
@@ -504,12 +579,11 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
                 }
                 buf[i] = (int16_t)(sig * 24000.0f);
             }
-            gain = 1.0f;
+            gain = 0.55f;
             break;
         }
 
         case SFX_RESTORE: {
-            // Card che rientra nel mazzo: micro-colpo + fruscio ascendente
             len = (int)(0.125f * fs);
             Biquad bp;
             float phase = 0.0f;
@@ -527,13 +601,12 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
                 sig += bp.process(n) * env * 1.4f;
                 buf[i] = (int16_t)(sig * 24000.0f);
             }
-            gain = 0.9f;
+            gain = 0.50f;
             break;
         }
 
         case SFX_TRAY_OPEN:
         case SFX_TRAY_CLOSE: {
-            // Scatto secco di linguetta / fermaglio di cartoncino
             bool open = (id == SFX_TRAY_OPEN);
             len = (int)((open ? 0.042f : 0.032f) * fs);
             Biquad bp1, bp2;
@@ -555,7 +628,6 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
         }
 
         case SFX_OPEN: {
-            // Sfogliata leggera aprendo un editor o elenco
             len = (int)(0.058f * fs);
             Biquad bp;
             for (int i = 0; i < len; i++) {
@@ -565,13 +637,12 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
                 float sig = bp.process(sfxNoise()) * env * 1.25f;
                 buf[i] = (int16_t)(sig * 24000.0f);
             }
-            gain = 0.72f;
+            gain = 0.45f;
             break;
         }
 
         case SFX_TICK:
         case SFX_VOL_TICK: {
-            // Micro-click meccanico secco (rotellina colori, accenti, liste, volume)
             len = (int)(0.020f * fs);
             Biquad bp;
             float baseF = (id == SFX_VOL_TICK ? 1450.0f : 1850.0f) * jitter;
@@ -589,7 +660,6 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
         }
 
         case SFX_SWITCH: {
-            // Interruttore analogico opaco
             len = (int)(0.028f * fs);
             Biquad bp;
             bp.setBandPass(1350.0f * jitter, 2.8f, fs);
@@ -606,7 +676,6 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
         }
 
         case SFX_SAVE: {
-            // Timbro ovattato / pressione morbida + assestamento
             len = (int)(0.095f * fs);
             Biquad bp, lp;
             bp.setBandPass(960.0f * jitter, 1.8f, fs);
@@ -631,7 +700,6 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
         }
 
         case SFX_DELETE: {
-            // Breve strappo secco di carta
             len = (int)(0.128f * fs);
             Biquad bp;
             float spikeEnv = 0.0f;
@@ -658,7 +726,58 @@ static void playSfx(SfxId id, float pitchScale = 1.0f) {
 }
 
 // ============================================================
-// UTILITA UTF-8 & DISEGNO GLIFI (con accenti italiani e simboli)
+// UTILITA POWER MANAGEMENT (Timeout, Dim, Display Sleep, CPU)
+// ============================================================
+static void enterSleep() {
+    if (screenAsleep) return;
+    M5Cardputer.Speaker.stop();
+    M5Cardputer.Display.setBrightness(0);
+    M5Cardputer.Display.sleep();
+    setCpuFrequencyMhz(CPU_FREQ_SLEEP);
+    screenAsleep = true;
+    screenDimmed = false;
+}
+
+static void wakeScreen() {
+    if (!screenAsleep) return;
+    setCpuFrequencyMhz(CPU_FREQ_ACTIVE);
+    M5Cardputer.Display.wakeup();
+    screenAsleep = false;
+    screenDimmed = false;
+    resetCursorBlink(millis());
+    renderCurrent();
+    M5Cardputer.Display.setBrightness(BRIGHTNESS_LEVELS[settings.brightIdx]);
+}
+
+static void updatePowerTimeout(uint32_t now) {
+    uint32_t tout = TIMEOUT_MS[settings.timeoutIdx];
+    if (tout == 0 || screenAsleep) {
+        if (screenDimmed && tout == 0) {
+            screenDimmed = false;
+            M5Cardputer.Display.setBrightness(BRIGHTNESS_LEVELS[settings.brightIdx]);
+        }
+        return;
+    }
+
+    uint32_t idle = now - lastActivityMs;
+    if (idle >= tout) {
+        enterSleep();
+        return;
+    }
+    if (tout > DIM_WARN_MS && idle >= (tout - DIM_WARN_MS)) {
+        if (!screenDimmed) {
+            screenDimmed = true;
+            uint8_t dimBr = std::max((uint8_t)12, (uint8_t)(BRIGHTNESS_LEVELS[settings.brightIdx] / 4));
+            M5Cardputer.Display.setBrightness(dimBr);
+        }
+    } else if (screenDimmed) {
+        screenDimmed = false;
+        M5Cardputer.Display.setBrightness(BRIGHTNESS_LEVELS[settings.brightIdx]);
+    }
+}
+
+// ============================================================
+// UTILITA UTF-8 & DISEGNO GLIFI (accenti, simboli e frecce)
 // ============================================================
 static int utf8CharLen(uint8_t b) {
     if ((b & 0x80) == 0x00) return 1;
@@ -727,6 +846,23 @@ static void applyFont(UiFont f) {
     canvas.setTextDatum(TL_DATUM);
 }
 
+static void initFontWidthCache() {
+    for (int fi = 0; fi < 4; fi++) {
+        UiFont f = (UiFont)fi;
+        applyFont(f);
+        for (int c = 0; c < 128; c++) {
+            if (c < 32 || c == 127) {
+                asciiWidthCache[fi][c] = 0;
+            } else {
+                char buf[2] = { (char)c, 0 };
+                int w = canvas.textWidth(buf);
+                asciiWidthCache[fi][c] = (uint8_t)std::max(0, std::min(255, w));
+            }
+        }
+    }
+    fontCacheReady = true;
+}
+
 static bool mapLatinAccent(uint32_t cp, char& base, uint8_t& acc) {
     switch (cp) {
         case 0x00E0: base='a'; acc=1; return true; case 0x00C0: base='A'; acc=1; return true;
@@ -755,18 +891,19 @@ static bool mapLatinAccent(uint32_t cp, char& base, uint8_t& acc) {
     }
 }
 
+static inline int asciiCharWidth(char c, UiFont f) {
+    uint8_t uc = (uint8_t)c;
+    if (fontCacheReady && uc < 128) return asciiWidthCache[(int)f][uc];
+    char buf[2] = { c, 0 };
+    return canvas.textWidth(buf);
+}
+
 static int codepointWidth(uint32_t cp, UiFont f) {
     FontSpec sp = getFontSpec(f);
     if (cp == '\n' || cp == '\r') return 0;
-    if (cp < 0x80) {
-        char buf[2] = { (char)cp, 0 };
-        return canvas.textWidth(buf);
-    }
+    if (cp < 0x80) return asciiCharWidth((char)cp, f);
     char base; uint8_t acc;
-    if (mapLatinAccent(cp, base, acc)) {
-        char buf[2] = { base, 0 };
-        return canvas.textWidth(buf);
-    }
+    if (mapLatinAccent(cp, base, acc)) return asciiCharWidth(base, f);
     switch (cp) {
         case 0x00B0: return (f == F_MONO0) ? 5 : 6;
         case 0x00B7: return (f == F_MONO0) ? 4 : 5;
@@ -777,12 +914,17 @@ static int codepointWidth(uint32_t cp, UiFont f) {
         case 0x20AC: return sp.symW + 1;
         case 0x2260: return sp.symW + 1;
         case 0x2248: return sp.symW + 1;
-        default:     return canvas.textWidth("?");
+        case 0x2190: // ←
+        case 0x2191: // ↑
+        case 0x2192: // →
+        case 0x2193: // ↓
+            return (f == F_MONO0) ? 7 : (sp.symW + 1);
+        default:     return asciiCharWidth('?', f);
     }
 }
 
 static int measureUtf8(const char* s, int len, UiFont f) {
-    applyFont(f);
+    if (!fontCacheReady) applyFont(f);
     int w = 0, i = 0;
     while (i < len) {
         int step = 0;
@@ -888,6 +1030,41 @@ static int drawGlyph(int x, int y, uint32_t cp, UiFont f, uint16_t fg, uint16_t 
                 canvas.drawPixel(x + dx, midY + 1 + wave, fg);
             }
             break;
+        case 0x2190: { // ←
+            int head = (f == F_MONO0) ? 2 : 3;
+            canvas.drawFastHLine(x + 1, midY, adv - 2, fg);
+            canvas.drawLine(x + 1, midY, x + 1 + head, midY - head, fg);
+            canvas.drawLine(x + 1, midY, x + 1 + head, midY + head, fg);
+            break;
+        }
+        case 0x2192: { // →
+            int head = (f == F_MONO0) ? 2 : 3;
+            int tipX = x + adv - 2;
+            canvas.drawFastHLine(x + 1, midY, adv - 2, fg);
+            canvas.drawLine(tipX, midY, tipX - head, midY - head, fg);
+            canvas.drawLine(tipX, midY, tipX - head, midY + head, fg);
+            break;
+        }
+        case 0x2191: { // ↑
+            int cx = x + adv / 2;
+            int top = y + sp.capY;
+            int bot = y + sp.baseY - (f == F_MONO0 ? 1 : 0);
+            int head = (f == F_MONO0) ? 2 : 3;
+            canvas.drawFastVLine(cx, top, bot - top + 1, fg);
+            canvas.drawLine(cx, top, cx - head, top + head, fg);
+            canvas.drawLine(cx, top, cx + head, top + head, fg);
+            break;
+        }
+        case 0x2193: { // ↓
+            int cx = x + adv / 2;
+            int top = y + sp.capY;
+            int bot = y + sp.baseY - (f == F_MONO0 ? 1 : 0);
+            int head = (f == F_MONO0) ? 2 : 3;
+            canvas.drawFastVLine(cx, top, bot - top + 1, fg);
+            canvas.drawLine(cx, bot, cx - head, bot - head, fg);
+            canvas.drawLine(cx, bot, cx + head, bot - head, fg);
+            break;
+        }
         default:
             canvas.setTextColor(fg);
             canvas.drawString("?", x, y);
@@ -919,7 +1096,7 @@ static String truncateUtf8(const String& s, int maxW, UiFont f) {
     int ellW = measureUtf8(ell, f);
     String out;
     int i = 0, w = 0, n = (int)s.length();
-    applyFont(f);
+    if (!fontCacheReady) applyFont(f);
     while (i < n) {
         if (s[i] == '\n') break;
         int step = 0;
@@ -937,7 +1114,7 @@ static String truncateUtf8(const String& s, int maxW, UiFont f) {
 
 static void wrapLines(const String& text, int maxW, UiFont f, std::vector<WrapLine>& out) {
     out.clear();
-    applyFont(f);
+    if (!fontCacheReady) applyFont(f);
     const char* s = text.c_str();
     int n = (int)text.length();
     int lineStart = 0;
@@ -1102,13 +1279,14 @@ static void saveSettings() {
     prefs.putUChar("vrot",    settings.vertRot);
     prefs.putUChar("vol",     settings.volIdx);
     prefs.putUChar("lastvol", settings.lastVol);
+    prefs.putUChar("tout",    settings.timeoutIdx);
     if (sdAvailable) {
         SD.mkdir("/stack");
         File f = SD.open("/stack/settings.cfg.tmp", FILE_WRITE);
         if (f) {
-            f.printf("theme=%d\nbright=%d\nvrot=%d\nvol=%d\nlastvol=%d\n",
+            f.printf("theme=%d\nbright=%d\nvrot=%d\nvol=%d\nlastvol=%d\ntimeout=%d\n",
                      settings.theme, settings.brightIdx, settings.vertRot,
-                     settings.volIdx, settings.lastVol);
+                     settings.volIdx, settings.lastVol, settings.timeoutIdx);
             f.close();
             SD.remove("/stack/settings.cfg");
             SD.rename("/stack/settings.cfg.tmp", "/stack/settings.cfg");
@@ -1191,11 +1369,12 @@ static void parseNoteContent(uint32_t id, const String& raw, NoteItem& out) {
 }
 
 static void loadAll() {
-    settings.theme     = prefs.getUChar("theme", 0) ? 1 : 0;
-    settings.brightIdx = std::min((int)prefs.getUChar("bright", 3), NUM_BRIGHTNESS - 1);
-    settings.vertRot   = (prefs.getUChar("vrot", 0) == 2) ? 2 : 0;
-    settings.volIdx    = std::min((int)prefs.getUChar("vol", 3), NUM_VOL - 1);
-    settings.lastVol   = std::max(1, std::min((int)prefs.getUChar("lastvol", 3), NUM_VOL - 1));
+    settings.theme      = (uint8_t)std::max(0, std::min(NUM_THEMES - 1, (int)prefs.getUChar("theme", 0)));
+    settings.brightIdx  = std::min((int)prefs.getUChar("bright", 3), NUM_BRIGHTNESS - 1);
+    settings.vertRot    = (prefs.getUChar("vrot", 0) == 2) ? 2 : 0;
+    settings.volIdx     = std::min((int)prefs.getUChar("vol", 3), NUM_VOL - 1);
+    settings.lastVol    = std::max(1, std::min((int)prefs.getUChar("lastvol", 3), NUM_VOL - 1));
+    settings.timeoutIdx = std::min((int)prefs.getUChar("tout", 1), NUM_TIMEOUT - 1);
 
     if (sdAvailable) {
         File sf = SD.open("/stack/settings.cfg", FILE_READ);
@@ -1203,11 +1382,12 @@ static void loadAll() {
             while (sf.available()) {
                 String line = sf.readStringUntil('\n');
                 line.trim();
-                if (line.startsWith("theme="))   settings.theme = line.substring(6).toInt() ? 1 : 0;
+                if (line.startsWith("theme="))   settings.theme = (uint8_t)std::max(0, std::min(NUM_THEMES - 1, (int)line.substring(6).toInt()));
                 if (line.startsWith("bright="))  settings.brightIdx = std::max(0, std::min(NUM_BRIGHTNESS - 1, (int)line.substring(7).toInt()));
                 if (line.startsWith("vrot="))    settings.vertRot = (line.substring(5).toInt() == 2) ? 2 : 0;
                 if (line.startsWith("vol="))     settings.volIdx = std::max(0, std::min(NUM_VOL - 1, (int)line.substring(4).toInt()));
                 if (line.startsWith("lastvol=")) settings.lastVol = std::max(1, std::min(NUM_VOL - 1, (int)line.substring(8).toInt()));
+                if (line.startsWith("timeout=")) settings.timeoutIdx = std::max(0, std::min(NUM_TIMEOUT - 1, (int)line.substring(8).toInt()));
             }
             sf.close();
         }
@@ -1267,8 +1447,8 @@ static void loadAll() {
     updateNextIds();
 
     if (!prefs.getBool("init", false) && cards.empty()) {
-        cards.push_back({ nextCardId++, 0, false, "GUIDA · 1/2", "Scorri con ; e .\nDoppio / archivia\nOk per modificare" });
-        cards.push_back({ nextCardId++, 3, false, "GUIDA · 2/2", "Premi , per il menu\n0/9 vol · 8 muto\n=/- luminosità" });
+        cards.push_back({ nextCardId++, 0, false, "GUIDA · 1/2", "Scorri ← e →\nDoppio ↑ archivia\nOK per modificare" });
+        cards.push_back({ nextCardId++, 3, false, "GUIDA · 2/2", "Premi ↓ per menu\n0/9 vol · 8 muto\n=/- luminosità" });
         prefs.putBool("init", true);
         saveCards();
     } else {
@@ -1281,24 +1461,33 @@ static void loadAll() {
 // ============================================================
 static std::vector<int> getActiveIndices() {
     std::vector<int> res;
+    res.reserve(cards.size());
     for (int i = 0; i < (int)cards.size(); i++) if (!cards[i].archived) res.push_back(i);
     return res;
 }
 
 static std::vector<int> getArchIndices() {
     std::vector<int> res;
+    res.reserve(cards.size());
     for (int i = 0; i < (int)cards.size(); i++) if (cards[i].archived) res.push_back(i);
     return res;
 }
 
 static void applyOrientation(bool vertical) {
-    int targetRot = vertical ? (settings.vertRot == 2 ? 2 : 0) : 1;
-    if (vertical == isVertical && M5Cardputer.Display.getRotation() == targetRot) return;
+    int targetRot = vertical ? (settings.vertRot == 2 ? 3 : 1) : 0;
+    uiDirty = true;
+    if (canvasCreated && vertical == isVertical && M5Cardputer.Display.getRotation() == targetRot) return;
     isVertical = vertical;
-    canvas.deleteSprite();
+    if (canvasCreated) {
+        canvas.deleteSprite();
+        canvasCreated = false;
+    }
     M5Cardputer.Display.setRotation(targetRot);
-    canvas.createSprite(M5Cardputer.Display.width(), M5Cardputer.Display.height());
-    canvas.setTextWrap(false);
+    canvas.setColorDepth(16);
+    if (canvas.createSprite(M5Cardputer.Display.width(), M5Cardputer.Display.height())) {
+        canvas.setTextWrap(false);
+        canvasCreated = true;
+    }
 }
 
 static String& curEditBuf() {
@@ -1314,11 +1503,15 @@ static void openCardEditor(bool isNew, uint32_t id = 0) {
     isNewItem = isNew;
     editingId = id;
     editFocus = 0;
+    navMode = false;
+    heldArrowKey = 0;
     colorPickerOpen = false;
     holdActive = false;
     holdPopupOpen = false;
     enterDown = false;
     enterSaveFired = false;
+    enterStartMs = millis();
+    trayProgress = 0.0f;
     if (isNew) {
         editColor  = 0;
         editField0 = "";
@@ -1338,6 +1531,7 @@ static void openCardEditor(bool isNew, uint32_t id = 0) {
     editScroll = 0;
     screen = SCR_CARD_EDIT;
     applyOrientation(false);
+    resetCursorBlink(millis());
 }
 
 static void saveCardEditor() {
@@ -1369,17 +1563,24 @@ static void saveCardEditor() {
             if (cards[act[i]].id == editingId) { stackIdx = i; break; }
         }
     }
+    navMode = false;
+    heldArrowKey = 0;
+    trayProgress = 0.0f;
     screen = SCR_STACK;
     applyOrientation(true);
+    uiDirty = true;
 }
 
 static void openNoteEditor(bool isNew, uint32_t id = 0) {
     isNewItem = isNew;
     editingId = id;
+    navMode = false;
+    heldArrowKey = 0;
     holdActive = false;
     holdPopupOpen = false;
     enterDown = false;
     enterSaveFired = false;
+    enterStartMs = millis();
     editScroll = 0;
     if (isNew) {
         editField0 = "";
@@ -1399,6 +1600,7 @@ static void openNoteEditor(bool isNew, uint32_t id = 0) {
     }
     screen = SCR_NOTE_EDIT;
     applyOrientation(false);
+    resetCursorBlink(millis());
 }
 
 static void saveNoteEditor() {
@@ -1423,8 +1625,11 @@ static void saveNoteEditor() {
             }
         }
     }
+    navMode = false;
+    heldArrowKey = 0;
     screen = SCR_NOTE_LIST;
     delPending = false;
+    uiDirty = true;
 }
 
 static int findAccentEntry(char lowerC) {
@@ -1460,6 +1665,7 @@ static void insertAtCursor(const String& ins) {
     if (buf.length() + ins.length() > curEditMaxLen()) return;
     buf = buf.substring(0, editCursor) + ins + buf.substring(editCursor);
     editCursor += (int)ins.length();
+    resetCursorBlink(millis());
 }
 
 static void backspaceAtCursor() {
@@ -1468,21 +1674,23 @@ static void backspaceAtCursor() {
     int p = prevUtf8Pos(buf, editCursor);
     buf = buf.substring(0, p) + buf.substring(editCursor);
     editCursor = p;
+    resetCursorBlink(millis());
 }
 
 static void moveCursorVert(int dir) {
     if (screen != SCR_NOTE_EDIT && screen != SCR_CARD_EDIT) return;
     if (screen == SCR_NOTE_EDIT && editFocus == 0) {
-        if (dir > 0) { editFocus = 1; editCursor = 0; editScroll = 0; }
+        if (dir > 0) { editFocus = 1; editCursor = 0; editScroll = 0; resetCursorBlink(millis()); }
         return;
     }
     if (screen == SCR_CARD_EDIT && editFocus == 1) {
-        if (dir < 0) { editFocus = 0; editCursor = (int)editField0.length(); editScroll = 0; }
+        if (dir < 0) { editFocus = 0; editCursor = (int)editField0.length(); editScroll = 0; resetCursorBlink(millis()); }
         return;
     }
     String& buf = editFocus == 0 ? editField0 : editField1;
     UiFont f = F_SANS16;
-    int maxW = 224;
+    // Larghezza reale dell'area di testo (Card: 228 - 12 = 216, Note: 224)
+    int maxW = (screen == SCR_CARD_EDIT) ? 216 : 224;
     std::vector<WrapLine> lines;
     wrapLines(buf, maxW, f, lines);
 
@@ -1500,11 +1708,11 @@ static void moveCursorVert(int dir) {
     }
     int tgtLine = curLine + dir;
     if (tgtLine < 0) {
-        if (screen == SCR_NOTE_EDIT) { editFocus = 0; editCursor = (int)editField0.length(); editScroll = 0; }
+        if (screen == SCR_NOTE_EDIT) { editFocus = 0; editCursor = (int)editField0.length(); editScroll = 0; resetCursorBlink(millis()); }
         return;
     }
     if (tgtLine >= (int)lines.size()) {
-        if (screen == SCR_CARD_EDIT) { editFocus = 1; editCursor = (int)editField1.length(); editScroll = 0; }
+        if (screen == SCR_CARD_EDIT) { editFocus = 1; editCursor = (int)editField1.length(); editScroll = 0; resetCursorBlink(millis()); }
         return;
     }
     const WrapLine& tl = lines[tgtLine];
@@ -1512,7 +1720,7 @@ static void moveCursorVert(int dir) {
     int bestPos = pos;
     int bestDiff = 9999;
     int w = 0;
-    applyFont(f);
+    if (!fontCacheReady) applyFont(f);
     while (pos <= tl.end) {
         int diff = abs(w - curX);
         if (diff <= bestDiff) { bestDiff = diff; bestPos = pos; }
@@ -1523,7 +1731,10 @@ static void moveCursorVert(int dir) {
         w += codepointWidth(cp, f);
         pos += step;
     }
-    editCursor = bestPos;
+    if (editCursor != bestPos) {
+        editCursor = bestPos;
+        resetCursorBlink(millis());
+    }
 }
 
 // ============================================================
@@ -1531,7 +1742,7 @@ static void moveCursorVert(int dir) {
 // ============================================================
 static void drawVerticalHeader(int curIdx, int total) {
     const Palette& p = pal();
-    char cnt[16];
+    char cnt[28];
     if (total <= 0) snprintf(cnt, sizeof(cnt), "00 / 00");
     else snprintf(cnt, sizeof(cnt), "%02d / %02d", curIdx + 1, total);
     drawUtf8(8, 7, cnt, (int)strlen(cnt), F_MONO0, p.textMuted, p.bg);
@@ -1604,17 +1815,17 @@ static void renderStack() {
     int cardH = 179;
     int cut   = 8;
 
-    bool showOsdNow = ((int32_t)(osdUntilMs - millis()) > 0) && osdMax > 0;
+    bool showOsdNow = osdMax > 0 && ((int32_t)(osdUntilMs - millis()) > 0);
 
     if (total == 0) {
         fillChamferRect(cardX, cardY, cardW, cardH, cut, p.surface);
         drawChamferRect(cardX, cardY, cardW, cardH, cut, p.line);
-        String msg = "VUOTO";
-        int mw = measureUtf8(msg, F_FREE9);
-        drawUtf8(cardX + (cardW - mw) / 2, cardY + 70, msg, F_FREE9, p.textMuted, p.surface);
-        String hint = ", ,  NUOVA";
-        int hw = measureUtf8(hint, F_MONO0);
-        drawUtf8(cardX + (cardW - hw) / 2, cardY + 98, hint, F_MONO0, p.line, p.surface);
+        const char* msg = "VUOTO";
+        int mw = measureUtf8(msg, (int)strlen(msg), F_FREE9);
+        drawUtf8(cardX + (cardW - mw) / 2, cardY + 70, msg, (int)strlen(msg), F_FREE9, p.textMuted, p.surface);
+        const char* hint = "↓ ↓ NUOVA CARD";
+        int hw = measureUtf8(hint, (int)strlen(hint), F_MONO0);
+        drawUtf8(cardX + (cardW - hw) / 2, cardY + 98, hint, (int)strlen(hint), F_MONO0, p.line, p.surface);
         if (showOsdNow) drawOsdBar(p.accentDefault);
         else            drawDots(0, 0, p.accentDefault);
         return;
@@ -1656,7 +1867,7 @@ static void renderStack() {
 
     // Aletta colorata + indice monospace in alto
     canvas.fillRect(cx + 8, cy + 8, 4, 15, tabCol);
-    char idxBuf[8];
+    char idxBuf[16];
     snprintf(idxBuf, sizeof(idxBuf), "%02d", stackIdx + 1);
     drawUtf8(cx + 18, cy + 12, idxBuf, (int)strlen(idxBuf), F_MONO0, p.textMuted, p.surface);
     canvas.drawFastHLine(cx + 8, cy + 30, cardW - 16, p.lineSoft);
@@ -1683,11 +1894,16 @@ static void renderStack() {
     int startY = bodyTop + std::max(0, (bodyH - blockH) / 2);
 
     for (int i = 0; i < drawCount; i++) {
-        String seg = c.body.substring(lines[i].start, lines[i].end);
         if (i == drawCount - 1 && (int)lines.size() > drawCount) {
+            String seg = c.body.substring(lines[i].start, lines[i].end);
             seg = truncateUtf8(seg + "…", textMaxW, bf);
+            drawUtf8(cx + 9, startY + i * sp.lineH, seg, bf, p.text, p.surface);
+        } else {
+            drawUtf8(cx + 9, startY + i * sp.lineH,
+                     c.body.c_str() + lines[i].start,
+                     lines[i].end - lines[i].start,
+                     bf, p.text, p.surface);
         }
-        drawUtf8(cx + 9, startY + i * sp.lineH, seg, bf, p.text, p.surface);
     }
 
     // Footer opzionale
@@ -1697,66 +1913,94 @@ static void renderStack() {
         drawUtf8(cx + 9, cy + cardH - 18, ft, F_MONO0, p.textMuted, p.surface);
     }
 
-    // Avviso archiviazione al primo tap di / (↑)
+    // Avviso archiviazione al primo tap ↑
     if (archivePending) {
         canvas.fillRect(cx + 1, cy + cardH - 22, cardW - 2, 21, tabCol);
-        String warn = "↑ ARCHIVIA?";
-        int ww = measureUtf8(warn, F_MONO0);
-        drawUtf8(cx + (cardW - ww) / 2, cy + cardH - 15, warn, F_MONO0, p.onAccent, tabCol);
+        const char* warn = "↑ ARCHIVIA?";
+        int ww = measureUtf8(warn, (int)strlen(warn), F_MONO0);
+        drawUtf8(cx + (cardW - ww) / 2, cy + cardH - 15, warn, (int)strlen(warn), F_MONO0, p.onAccent, tabCol);
     }
 
     if (showOsdNow) drawOsdBar(tabCol);
     else            drawDots(total, stackIdx, tabCol);
 }
 
-static void renderTray() {
+static void drawTrayPanel(int yOff) {
     const Palette& p = pal();
-    canvas.fillScreen(p.bg);
-    auto active = getActiveIndices();
-    drawVerticalHeader(stackIdx, (int)active.size());
+    int x = 9, y = 31 + yOff, w = 117, h = 179;
 
-    int x = 9, y = 31, w = 117, h = 179;
-    fillChamferRect(x, y, w, h, 8, p.surfaceAlt);
-    drawChamferRect(x, y, w, h, 8, p.line);
+    if (yOff < 24) {
+        canvas.fillRect(0, 212, 135, 28, p.bg);
+    }
 
-    int cx = x + w / 2;
-    int cy = y + h / 2;
+    if (y < 240) {
+        fillChamferRect(x, y, w, h, 8, p.surfaceAlt);
+        drawChamferRect(x, y, w, h, 8, p.line);
 
-    canvas.drawFastVLine(cx, y + 40, h - 80, p.lineSoft);
-    canvas.drawFastHLine(x + 14, cy, w - 28, p.lineSoft);
+        int cx = x + w / 2;
+        int cy = y + h / 2;
 
-    auto drawLabel = [&](int lx, int ly, const char* arrow, const char* label, uint16_t col) {
-        int aw = measureUtf8(arrow, (int)strlen(arrow), F_MONO0);
-        int lw = measureUtf8(label, (int)strlen(label), F_MONO0);
-        drawUtf8(lx - aw / 2, ly - 10, arrow, (int)strlen(arrow), F_MONO0, col, p.surfaceAlt);
-        drawUtf8(lx - lw / 2, ly + 2,  label, (int)strlen(label), F_MONO0, p.text, p.surfaceAlt);
-    };
+        canvas.drawFastVLine(cx, y + 40, h - 80, p.lineSoft);
+        canvas.drawFastHLine(x + 14, cy, w - 28, p.lineSoft);
 
-    drawLabel(cx, y + 26, "^", "STACK", p.textMuted);
-    drawLabel(cx, y + h - 22, "v", "NUOVA", p.accentDefault);
+        auto drawLabel = [&](int lx, int ly, const char* arrow, const char* label, uint16_t col) {
+            int aw = measureUtf8(arrow, (int)strlen(arrow), F_MONO0);
+            int lw = measureUtf8(label, (int)strlen(label), F_MONO0);
+            drawUtf8(lx - aw / 2, ly - 10, arrow, (int)strlen(arrow), F_MONO0, col, p.surfaceAlt);
+            drawUtf8(lx - lw / 2, ly + 2,  label, (int)strlen(label), F_MONO0, p.text, p.surfaceAlt);
+        };
 
-    drawUtf8(x + 12, cy - 16, "<", 1, F_MONO0, p.textMuted, p.surfaceAlt);
-    drawUtf8(x + 10, cy - 4,  "ARCH", 4, F_MONO0, p.text, p.surfaceAlt);
+        drawLabel(cx, y + 26, "↑", "STACK", p.textMuted);
+        drawLabel(cx, y + h - 22, "↓", "NUOVA", p.accentDefault);
 
-    int rw = measureUtf8("NOTE", 4, F_MONO0);
-    drawUtf8(x + w - 18, cy - 16, ">", 1, F_MONO0, p.textMuted, p.surfaceAlt);
-    drawUtf8(x + w - 10 - rw, cy - 4, "NOTE", 4, F_MONO0, p.text, p.surfaceAlt);
+        drawUtf8(x + 12, cy - 16, "←", (int)strlen("←"), F_MONO0, p.textMuted, p.surfaceAlt);
+        drawUtf8(x + 10, cy - 4,  "ARCH", 4, F_MONO0, p.text, p.surfaceAlt);
 
-    fillChamferRect(cx - 22, cy - 13, 44, 26, 4, p.surface);
-    drawChamferRect(cx - 22, cy - 13, 44, 26, 4, p.line);
-    int ow = measureUtf8("OPT", 3, F_MONO0);
-    drawUtf8(cx - ow / 2, cy - 4, "OPT", 3, p.text, p.surface);
+        int rw = measureUtf8("NOTE", 4, F_MONO0);
+        drawUtf8(x + w - 18, cy - 16, "→", (int)strlen("→"), F_MONO0, p.textMuted, p.surfaceAlt);
+        drawUtf8(x + w - 10 - rw, cy - 4, "NOTE", 4, F_MONO0, p.text, p.surfaceAlt);
 
-    String hnt = "v v  CARD  ·  OK  OPT";
-    int hw = measureUtf8(hnt, F_MONO0);
-    drawUtf8((135 - hw) / 2, 222, hnt, F_MONO0, p.textMuted, p.bg);
+        fillChamferRect(cx - 22, cy - 13, 44, 26, 4, p.surface);
+        drawChamferRect(cx - 22, cy - 13, 44, 26, 4, p.line);
+        int ow = measureUtf8("OPT", 3, F_MONO0);
+        drawUtf8(cx - ow / 2, cy - 4, "OPT", 3, F_MONO0, p.text, p.surface);
+    }
+
+    if (yOff < 24) {
+        const char* hnt = "↓ CARD · OK OPT";
+        int hw = measureUtf8(hnt, (int)strlen(hnt), F_MONO0);
+        drawUtf8((135 - hw) / 2, 222 + yOff, hnt, (int)strlen(hnt), F_MONO0, p.textMuted, p.bg);
+    }
+}
+
+static void renderTray() {
+    int yOff = (int)((1.0f - trayProgress) * 195.0f);
+    if (yOff > 0) {
+        renderStack();
+        drawTrayPanel(yOff);
+    } else {
+        const Palette& p = pal();
+        canvas.fillScreen(p.bg);
+        auto active = getActiveIndices();
+        drawVerticalHeader(stackIdx, (int)active.size());
+        drawTrayPanel(0);
+    }
 }
 
 // ============================================================
 // RENDERING: OVERLAY CONDIVISI (Accenti & Selettore Colore)
 // ============================================================
-static void drawShiftBadge(int xRight, int y) {
+static void drawShiftBadge(int xRight, int y, uint16_t navCol) {
     const Palette& p = pal();
+    if (navMode) {
+        const char* txt = "NAV";
+        int w = measureUtf8(txt, 3, F_MONO0) + 8;
+        int x = xRight - w;
+        canvas.fillRect(x, y - 1, w, 11, navCol);
+        canvas.drawRect(x, y - 1, w, 11, navCol);
+        drawUtf8(x + 4, y + 1, txt, 3, F_MONO0, p.onAccent, navCol);
+        return;
+    }
     const char* txt = (shiftMode == SHIFT_CAPS) ? "CAPS" : (shiftMode == SHIFT_ONCE ? "A" : "a");
     int w = measureUtf8(txt, (int)strlen(txt), F_MONO0) + 8;
     int x = xRight - w;
@@ -1815,9 +2059,9 @@ static void drawColorPickerOverlay() {
         }
     }
 
-    String hnt = "< ;   . >   RILASCIA OPT";
-    int hw = measureUtf8(hnt, F_MONO0);
-    drawUtf8((240 - hw) / 2, 118, hnt, F_MONO0, p.textMuted, p.bg);
+    const char* hnt = "←  →   RILASCIA OPT";
+    int hw = measureUtf8(hnt, (int)strlen(hnt), F_MONO0);
+    drawUtf8((240 - hw) / 2, 118, hnt, (int)strlen(hnt), F_MONO0, p.textMuted, p.bg);
 }
 
 static void drawEditableArea(int x, int y, int w, int h, const String& text, UiFont f,
@@ -1856,10 +2100,11 @@ static void drawEditableArea(int x, int y, int w, int h, const String& text, UiF
         drawUtf8(x, ly, text.c_str() + ln.start, ln.end - ln.start, f, fg, bg);
     }
 
-    outCurX = x + std::min(w - 2, curX);
+    outCurX = x + std::min(w - 3, curX);
     outCurY = y + (curLine - editScroll) * sp.lineH;
-    if (active && ((millis() / 480) % 2 == 0)) {
-        canvas.fillRect(outCurX, outCurY + 1, 2, sp.lineH - 3, cursorCol);
+    if (active && prevCursorBlink) {
+        int cw = navMode ? 3 : 2;
+        canvas.fillRect(outCurX, outCurY + 1, cw, sp.lineH - 3, cursorCol);
     }
 }
 
@@ -1874,9 +2119,9 @@ static void renderCardEditor() {
     uint16_t tabCol = p.tabs[editColor];
 
     canvas.fillRect(8, 5, 5, 10, tabCol);
-    String title = isNewItem ? "NUOVA CARD" : "MODIFICA CARD";
-    drawUtf8(17, 6, title, F_MONO0, p.textMuted, p.bg);
-    drawShiftBadge(232, 6);
+    const char* title = isNewItem ? "NUOVA CARD" : "MODIFICA CARD";
+    drawUtf8(17, 6, title, (int)strlen(title), F_MONO0, p.textMuted, p.bg);
+    drawShiftBadge(232, 6, tabCol);
     canvas.drawFastHLine(8, 19, 224, p.lineSoft);
 
     int bx = 6, by = 22, bw = 228, bh = 74;
@@ -1901,7 +2146,7 @@ static void renderCardEditor() {
         int off = measureUtf8(editField1.c_str(), editCursor, F_SANS16);
         curX = fcX + std::min(bw - 38, off);
         curY = fy + 3;
-        if ((millis() / 480) % 2 == 0) canvas.fillRect(curX, curY + 1, 2, 13, tabCol);
+        if (prevCursorBlink) canvas.fillRect(curX, curY + 1, navMode ? 3 : 2, 13, tabCol);
     } else {
         String ft = editField1.length() ? editField1 : "opzionale";
         drawUtf8(bx + 30, fy + 3, truncateUtf8(ft, bw - 38, F_SANS16), F_SANS16, p.textMuted, p.surface);
@@ -1914,7 +2159,9 @@ static void renderCardEditor() {
         canvas.drawFastHLine(8, 133, 224, p.lineSoft);
         canvas.drawFastHLine(8, 133, progW, tabCol);
     } else {
-        drawUtf8(8, 125, "OPT:COL  TAB:TAG  HOLD ENT:SALVA", 32, F_MONO0, p.textMuted, p.bg);
+        const char* hnt = navMode ? "←↑↓→ MUOVI  CTRL/ENT:SCRIVI"
+                                  : "CTRL:NAV  OPT:COL  HOLD ENT:SALVA";
+        drawUtf8(8, 125, hnt, (int)strlen(hnt), F_MONO0, navMode ? tabCol : p.textMuted, p.bg);
     }
 
     drawAccentPopup(curX, curY, getFontSpec(F_SANS16).lineH, tabCol);
@@ -1935,9 +2182,9 @@ static void renderArch() {
     canvas.drawFastHLine(8, 19, 224, p.lineSoft);
 
     if (total == 0) {
-        String msg = "ARCHIVIO VUOTO";
-        int mw = measureUtf8(msg, F_MONO0);
-        drawUtf8((240 - mw) / 2, 66, msg, F_MONO0, p.textMuted, p.bg);
+        const char* msg = "ARCHIVIO VUOTO";
+        int mw = measureUtf8(msg, (int)strlen(msg), F_MONO0);
+        drawUtf8((240 - mw) / 2, 66, msg, (int)strlen(msg), F_MONO0, p.textMuted, p.bg);
         return;
     }
 
@@ -1993,7 +2240,7 @@ static void renderNoteList() {
         drawChamferRect(8, ry, 224, 23, 4, sel ? p.accentDefault : p.lineSoft);
 
         if (i == 0) {
-            drawUtf8(16, ry + 4, "+ NUOVA NOTA", F_SANS16, sel ? p.accentDefault : p.textMuted, bg);
+            drawUtf8(16, ry + 4, "+ NUOVA NOTA", 12, F_SANS16, sel ? p.accentDefault : p.textMuted, bg);
         } else {
             const NoteItem& nt = notes[i - 1];
             String label = nt.title.length() ? nt.title : nt.body;
@@ -2013,12 +2260,11 @@ static void renderNoteEditor() {
     canvas.fillScreen(p.bg);
 
     drawUtf8(8, 4, isNewItem ? "NUOVA NOTA" : "NOTA", isNewItem ? 10 : 4, F_MONO0, p.textMuted, p.bg);
-    drawShiftBadge(232, 4);
+    drawShiftBadge(232, 4, p.accentDefault);
 
     int tx = 8, ty = 17, tw = 224;
     if (editFocus == 0) {
-        String disp = editField0;
-        drawUtf8(tx, ty, truncateUtf8(disp, tw - 4, F_FREE9B), F_FREE9B, p.text, p.bg);
+        drawUtf8(tx, ty, truncateUtf8(editField0, tw - 4, F_FREE9B), F_FREE9B, p.text, p.bg);
     } else {
         String disp = editField0.length() ? editField0 : "(senza titolo)";
         drawUtf8(tx, ty, truncateUtf8(disp, tw - 4, F_FREE9B), F_FREE9B, p.textMuted, p.bg);
@@ -2030,7 +2276,7 @@ static void renderNoteEditor() {
         int off = measureUtf8(editField0.c_str(), editCursor, F_FREE9B);
         curX = tx + std::min(tw - 4, off);
         curY = ty;
-        if ((millis() / 480) % 2 == 0) canvas.fillRect(curX, curY + 1, 2, 16, p.accentDefault);
+        if (prevCursorBlink) canvas.fillRect(curX, curY + 1, navMode ? 3 : 2, 16, p.accentDefault);
     }
 
     int bx = 8, by = 43, bw = 224, bh = 80;
@@ -2048,7 +2294,9 @@ static void renderNoteEditor() {
         canvas.drawFastHLine(8, 133, 224, p.lineSoft);
         canvas.drawFastHLine(8, 133, progW, p.accentDefault);
     } else {
-        drawUtf8(8, 125, "TAB:TITOLO  ESC / HOLD ENT:SALVA", 32, F_MONO0, p.textMuted, p.bg);
+        const char* hnt = navMode ? "←↑↓→ MUOVI  CTRL/ENT:SCRIVI"
+                                  : "CTRL:NAV  TAB:TIT  HOLD ENT:SALVA";
+        drawUtf8(8, 125, hnt, (int)strlen(hnt), F_MONO0, navMode ? p.accentDefault : p.textMuted, p.bg);
     }
 
     UiFont popupRef = (editFocus == 0) ? F_FREE9B : F_SANS16;
@@ -2070,31 +2318,55 @@ static void renderOptions() {
     char memStr[28];
     snprintf(memStr, sizeof(memStr), "%s %dC %dN", sdAvailable ? "SD" : "NVS", (int)cards.size(), (int)notes.size());
 
-    const char* labels[6] = { "TEMA", "VOLUME UI", "LUMINOSITA", "ROTAZ. VERT.", "MEMORIA", "TORNA STACK" };
-    const char* values[6] = {
-        settings.theme == 0 ? "ASFALTO OPACO" : "CARTA E-INK",
+    const char* labels[OPT_COUNT] = {
+        "TEMA", "VOLUME UI", "LUMINOSITA", "TIMEOUT", "ROTAZ. VERT.", "MEMORIA", "TORNA STACK"
+    };
+    const char* values[OPT_COUNT] = {
+        THEME_NAMES[settings.theme < NUM_THEMES ? settings.theme : 0],
         volStr,
         brStr,
+        TIMEOUT_LBL[settings.timeoutIdx],
         settings.vertRot == 0 ? "0°" : "180°",
         memStr,
         ">"
     };
 
-    for (int i = 0; i < 6; i++) {
-        int ry = 23 + i * 18;
+    const int vis = 6;
+    if (optIdx < optScroll) optScroll = optIdx;
+    if (optIdx >= optScroll + vis) optScroll = optIdx - vis + 1;
+
+    for (int r = 0; r < vis; r++) {
+        int i = optScroll + r;
+        if (i >= OPT_COUNT) break;
+        int ry = 23 + r * 18;
         bool sel = (i == optIdx);
         uint16_t bg = sel ? p.surface : p.bg;
-        fillChamferRect(8, ry, 224, 16, 3, bg);
-        drawChamferRect(8, ry, 224, 16, 3, sel ? p.accentDefault : p.lineSoft);
+        fillChamferRect(8, ry, 218, 16, 3, bg);
+        drawChamferRect(8, ry, 218, 16, 3, sel ? p.accentDefault : p.lineSoft);
         drawUtf8(15, ry + 4, labels[i], (int)strlen(labels[i]), F_MONO0, sel ? p.text : p.textMuted, bg);
         int vw = measureUtf8(values[i], (int)strlen(values[i]), F_MONO0);
-        drawUtf8(224 - vw, ry + 4, values[i], (int)strlen(values[i]), F_MONO0, sel ? p.accentDefault : p.textMuted, bg);
+        drawUtf8(219 - vw, ry + 4, values[i], (int)strlen(values[i]), F_MONO0, sel ? p.accentDefault : p.textMuted, bg);
     }
+
+    // Barra di scorrimento minimale sulla destra
+    int trackY = 23;
+    int trackH = vis * 18 - 2;
+    canvas.drawFastVLine(230, trackY, trackH, p.lineSoft);
+    int thumbH = std::max(14, (trackH * vis) / OPT_COUNT);
+    int maxScroll = OPT_COUNT - vis;
+    int thumbY = trackY + ((trackH - thumbH) * optScroll) / std::max(1, maxScroll);
+    canvas.fillRect(229, thumbY, 3, thumbH, p.accentDefault);
 }
 
 static void renderCurrent() {
+    if (screenAsleep) return;
     switch (screen) {
-        case SCR_STACK:     renderStack();      break;
+        case SCR_STACK:
+            renderStack();
+            if (trayProgress > 0.01f) {
+                drawTrayPanel((int)((1.0f - trayProgress) * 195.0f));
+            }
+            break;
         case SCR_TRAY:      renderTray();       break;
         case SCR_CARD_EDIT: renderCardEditor(); break;
         case SCR_ARCH:      renderArch();       break;
@@ -2102,7 +2374,7 @@ static void renderCurrent() {
         case SCR_NOTE_EDIT: renderNoteEditor(); break;
         case SCR_OPT:       renderOptions();    break;
     }
-    canvas.pushSprite(0, 0);
+    if (canvasCreated) canvas.pushSprite(&M5Cardputer.Display, 0, 0);
 }
 
 // ============================================================
@@ -2113,7 +2385,6 @@ static void handleVerticalStack(bool pressLeft, bool pressRight, bool pressUp, b
     auto active = getActiveIndices();
     int total = (int)active.size();
 
-    // Tasti rapidi hardware sulla fila numerica: 0/9 volume, 8 muto, =/- luminosita
     if (pressVolUp) {
         archivePending = false;
         if (settings.volIdx < NUM_VOL - 1) settings.volIdx++;
@@ -2182,17 +2453,19 @@ static void handleVerticalStack(bool pressLeft, bool pressRight, bool pressUp, b
     }
 
     if (pressLeft) {
-        archivePending = false;
+        if (archivePending) { archivePending = false; uiDirty = true; }
         if (total > 0 && stackIdx > 0) {
             stackIdx--;
             animSlideX = -85.0f;
+            uiDirty = true;
             playSfx(SFX_CARD_PREV);
         }
     } else if (pressRight) {
-        archivePending = false;
+        if (archivePending) { archivePending = false; uiDirty = true; }
         if (total > 0 && stackIdx + 1 < total) {
             stackIdx++;
             animSlideX = 85.0f;
+            uiDirty = true;
             playSfx(SFX_CARD_NEXT);
         }
     } else if (pressUp && total > 0) {
@@ -2202,17 +2475,20 @@ static void handleVerticalStack(bool pressLeft, bool pressRight, bool pressUp, b
             archivePending = false;
             saveCards();
             animArchY = -28.0f;
+            uiDirty = true;
             playSfx(SFX_ARCHIVE);
             auto rem = getActiveIndices();
             if (stackIdx >= (int)rem.size()) stackIdx = std::max(0, (int)rem.size() - 1);
         } else {
             archivePending = true;
             archivePendingAt = now;
+            uiDirty = true;
             playSfx(SFX_LIFT);
         }
     } else if (pressDown) {
         archivePending = false;
         screen = SCR_TRAY;
+        uiDirty = true;
         playSfx(SFX_TRAY_OPEN);
     } else if (pressOk && total > 0) {
         archivePending = false;
@@ -2224,6 +2500,7 @@ static void handleVerticalStack(bool pressLeft, bool pressRight, bool pressUp, b
 static void handleTray(bool pressLeft, bool pressRight, bool pressUp, bool pressDown, bool pressOk, bool pressEsc) {
     if (pressUp || pressEsc) {
         screen = SCR_STACK;
+        uiDirty = true;
         playSfx(SFX_TRAY_CLOSE);
     } else if (pressDown) {
         playSfx(SFX_OPEN);
@@ -2232,6 +2509,7 @@ static void handleTray(bool pressLeft, bool pressRight, bool pressUp, bool press
         archIdx = 0;
         archScroll = 0;
         delPending = false;
+        trayProgress = 0.0f;
         screen = SCR_ARCH;
         applyOrientation(false);
         playSfx(SFX_OPEN);
@@ -2239,11 +2517,14 @@ static void handleTray(bool pressLeft, bool pressRight, bool pressUp, bool press
         noteListIdx = 0;
         noteListScroll = 0;
         delPending = false;
+        trayProgress = 0.0f;
         screen = SCR_NOTE_LIST;
         applyOrientation(false);
         playSfx(SFX_OPEN);
     } else if (pressOk) {
         optIdx = 0;
+        optScroll = 0;
+        trayProgress = 0.0f;
         screen = SCR_OPT;
         applyOrientation(false);
         playSfx(SFX_OPEN);
@@ -2256,22 +2537,26 @@ static void handleArchive(bool pressUp, bool pressDown, bool pressOk, bool press
 
     if (pressEsc) {
         delPending = false;
+        trayProgress = 0.0f;
         screen = SCR_STACK;
         applyOrientation(true);
         playSfx(SFX_TRAY_CLOSE);
     } else if (pressUp && total > 0) {
         delPending = false;
         archIdx = (archIdx + total - 1) % total;
+        uiDirty = true;
         playSfx(SFX_TICK, 0.92f);
     } else if (pressDown && total > 0) {
         delPending = false;
         archIdx = (archIdx + 1) % total;
+        uiDirty = true;
         playSfx(SFX_TICK, 0.98f);
     } else if (pressOk && total > 0) {
         delPending = false;
         cards[arch[archIdx]].archived = false;
         uint32_t restoredId = cards[arch[archIdx]].id;
         saveCards();
+        uiDirty = true;
         playSfx(SFX_RESTORE);
         auto act = getActiveIndices();
         for (int i = 0; i < (int)act.size(); i++) {
@@ -2285,6 +2570,7 @@ static void handleArchive(bool pressUp, bool pressDown, bool pressOk, bool press
             cards.erase(cards.begin() + arch[archIdx]);
             saveCards();
             delPending = false;
+            uiDirty = true;
             playSfx(SFX_DELETE);
             auto rem = getArchIndices();
             if (archIdx >= (int)rem.size()) archIdx = std::max(0, (int)rem.size() - 1);
@@ -2292,6 +2578,7 @@ static void handleArchive(bool pressUp, bool pressDown, bool pressOk, bool press
             delPending = true;
             delPendingTarget = archIdx;
             delPendingAt = now;
+            uiDirty = true;
             playSfx(SFX_LIFT);
         }
     }
@@ -2301,16 +2588,19 @@ static void handleNoteList(bool pressUp, bool pressDown, bool pressOk, bool pres
     int totalRows = 1 + (int)notes.size();
     if (pressEsc) {
         delPending = false;
+        trayProgress = 0.0f;
         screen = SCR_STACK;
         applyOrientation(true);
         playSfx(SFX_TRAY_CLOSE);
     } else if (pressUp) {
         delPending = false;
         noteListIdx = (noteListIdx + totalRows - 1) % totalRows;
+        uiDirty = true;
         playSfx(SFX_TICK, 0.92f);
     } else if (pressDown) {
         delPending = false;
         noteListIdx = (noteListIdx + 1) % totalRows;
+        uiDirty = true;
         playSfx(SFX_TICK, 0.98f);
     } else if (pressOk) {
         delPending = false;
@@ -2324,12 +2614,14 @@ static void handleNoteList(bool pressUp, bool pressDown, bool pressOk, bool pres
             notes.erase(notes.begin() + (noteListIdx - 1));
             deleteNoteStorage(did);
             delPending = false;
+            uiDirty = true;
             playSfx(SFX_DELETE);
             if (noteListIdx >= 1 + (int)notes.size()) noteListIdx = std::max(0, (int)notes.size());
         } else {
             delPending = true;
             delPendingTarget = noteListIdx;
             delPendingAt = now;
+            uiDirty = true;
             playSfx(SFX_LIFT);
         }
     }
@@ -2337,19 +2629,22 @@ static void handleNoteList(bool pressUp, bool pressDown, bool pressOk, bool pres
 
 static void handleOptions(bool pressUp, bool pressDown, bool pressLeft, bool pressRight, bool pressOk, bool pressEsc) {
     if (pressEsc) {
+        trayProgress = 0.0f;
         screen = SCR_STACK;
         applyOrientation(true);
         playSfx(SFX_TRAY_CLOSE);
         return;
     }
-    if (pressUp)   { optIdx = (optIdx + 5) % 6; playSfx(SFX_TICK, 0.92f); }
-    if (pressDown) { optIdx = (optIdx + 1) % 6; playSfx(SFX_TICK, 0.98f); }
+    if (pressUp)   { optIdx = (optIdx + OPT_COUNT - 1) % OPT_COUNT; uiDirty = true; playSfx(SFX_TICK, 0.92f); }
+    if (pressDown) { optIdx = (optIdx + 1) % OPT_COUNT;             uiDirty = true; playSfx(SFX_TICK, 0.98f); }
 
     bool trigger = pressOk || pressLeft || pressRight;
     if (trigger) {
         if (optIdx == 0) {
-            settings.theme = settings.theme ? 0 : 1;
+            if (pressLeft) settings.theme = (uint8_t)((settings.theme + NUM_THEMES - 1) % NUM_THEMES);
+            else           settings.theme = (uint8_t)((settings.theme + 1) % NUM_THEMES);
             saveSettings();
+            uiDirty = true;
             playSfx(SFX_SWITCH);
         } else if (optIdx == 1) {
             if (pressLeft) {
@@ -2362,18 +2657,28 @@ static void handleOptions(bool pressUp, bool pressDown, bool pressLeft, bool pre
             if (settings.volIdx > 0) settings.lastVol = settings.volIdx;
             applyVolume();
             saveSettings();
+            uiDirty = true;
             if (settings.volIdx > 0) playSfx(SFX_VOL_TICK, 0.90f + 0.06f * settings.volIdx);
         } else if (optIdx == 2) {
             if (pressLeft) settings.brightIdx = (settings.brightIdx + NUM_BRIGHTNESS - 1) % NUM_BRIGHTNESS;
             else           settings.brightIdx = (settings.brightIdx + 1) % NUM_BRIGHTNESS;
             M5Cardputer.Display.setBrightness(BRIGHTNESS_LEVELS[settings.brightIdx]);
             saveSettings();
+            uiDirty = true;
             playSfx(SFX_TICK, 0.85f + 0.06f * settings.brightIdx);
         } else if (optIdx == 3) {
+            if (pressLeft) settings.timeoutIdx = (settings.timeoutIdx + NUM_TIMEOUT - 1) % NUM_TIMEOUT;
+            else           settings.timeoutIdx = (settings.timeoutIdx + 1) % NUM_TIMEOUT;
+            saveSettings();
+            uiDirty = true;
+            playSfx(SFX_SWITCH);
+        } else if (optIdx == 4) {
             settings.vertRot = (settings.vertRot == 0) ? 2 : 0;
             saveSettings();
+            uiDirty = true;
             playSfx(SFX_SWITCH);
-        } else if (optIdx == 5 && pressOk) {
+        } else if (optIdx == 6 && pressOk) {
+            trayProgress = 0.0f;
             screen = SCR_STACK;
             applyOrientation(true);
             playSfx(SFX_TRAY_CLOSE);
@@ -2386,27 +2691,74 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
     const std::vector<uint8_t>& curH = ks.hid_keys;
 
     bool isCard   = (screen == SCR_CARD_EDIT);
+    bool rawEnt   = ks.enter || hasHid(curH, HID_ENTER);
+    bool rawSp    = ks.space || hasHid(curH, HID_SPACE);
     bool optDown  = ks.opt;
+    bool ctrlDown = ks.ctrl;
     bool tabDown  = ks.tab || hasHid(curH, HID_TAB);
     bool delDown  = ks.del || hasHid(curH, HID_BACKSPACE);
-    bool spDown   = ks.space || hasHid(curH, HID_SPACE);
-    bool entDown  = ks.enter || hasHid(curH, HID_ENTER);
+    bool spDown   = rawSp  && !waitSpaceRelease;
+    bool entDown  = rawEnt && !waitEnterRelease;
     bool escDown  = hasHid(curH, HID_ESC) || hasChar(curC, 0x1B) || (ks.fn && hasHid(curH, HID_GRAVE)) || hasChar(curC, '`');
 
-    bool optRise   = optDown && !prevOptDown;
-    bool optFall   = !optDown && prevOptDown;
-    bool tabRise   = tabDown && !prevTabDown;
-    bool delRise   = delDown && !prevDelDown;
-    bool spRise    = spDown  && !prevSpaceDown;
-    bool entRise   = entDown && !enterDown;
-    bool entFall   = !entDown && enterDown;
-    bool escRise   = escDown && !prevEscDown;
+    bool optRise  = optDown  && !prevOptDown;
+    bool optFall  = !optDown && prevOptDown;
+    bool ctrlRise = ctrlDown && !prevCtrlDown;
+    bool tabRise  = tabDown  && !prevTabDown;
+    bool delRise  = delDown  && !prevDelDown;
+    bool spRise   = spDown   && !prevSpaceDown;
+    bool entRise  = entDown  && !enterDown;
+    bool entFall  = !entDown && enterDown;
+    bool escRise  = escDown  && !prevEscDown;
 
-    // 1. Shift / Caps
+    auto syncPrev = [&]() {
+        prevChars     = curC;
+        prevHids      = curH;
+        prevOptDown   = optDown;
+        prevCtrlDown  = ctrlDown;
+        prevTabDown   = tabDown;
+        prevDelDown   = delDown;
+        prevSpaceDown = spDown;
+        prevEscDown   = escDown;
+    };
+
+    auto edgeHid = [&](uint8_t h) {
+        return hasHid(curH, h) && !hasHid(prevHids, h);
+    };
+    auto edgeChr = [&](char c) {
+        return hasChar(curC, c) && !hasChar(prevChars, c);
+    };
+
+    // Frecce USB HID standard (nel caso M5Cardputer mappi Fn+frecce direttamente a 0x4F..0x52)
+    bool hidUp    = hasHid(curH, HID_UP_ARROW);
+    bool hidDown  = hasHid(curH, HID_DOWN_ARROW);
+    bool hidLeft  = hasHid(curH, HID_LEFT_ARROW);
+    bool hidRight = hasHid(curH, HID_RIGHT_ARROW);
+    bool hidAnyArrow = hidUp || hidDown || hidLeft || hidRight;
+
+    bool arrowUpNow    = hidUp    || hasHid(curH, HID_SEMICOLON) || hasChar(curC, ';') || hasChar(curC, ':');
+    bool arrowDownNow  = hidDown  || hasHid(curH, HID_DOT)       || hasChar(curC, '.') || hasChar(curC, '>');
+    bool arrowLeftNow  = hidLeft  || hasHid(curH, HID_COMMA)     || hasChar(curC, ',') || hasChar(curC, '<');
+    bool arrowRightNow = hidRight || hasHid(curH, HID_SLASH)     || hasChar(curC, '/') || hasChar(curC, '?');
+
+    bool arrowUpRise    = edgeHid(HID_UP_ARROW)    || edgeHid(HID_SEMICOLON) || edgeChr(';') || edgeChr(':');
+    bool arrowDownRise  = edgeHid(HID_DOWN_ARROW)  || edgeHid(HID_DOT)       || edgeChr('.') || edgeChr('>');
+    bool arrowLeftRise  = edgeHid(HID_LEFT_ARROW)  || edgeHid(HID_COMMA)     || edgeChr(',') || edgeChr('<');
+    bool arrowRightRise = edgeHid(HID_RIGHT_ARROW) || edgeHid(HID_SLASH)     || edgeChr('/') || edgeChr('?');
+
+    // Toggle modalità NAV con un tocco su Ctrl (funziona con un solo dito senza Fn)
+    if (ctrlRise && !colorPickerOpen && !holdPopupOpen) {
+        navMode = !navMode;
+        holdActive = false;
+        heldArrowKey = 0;
+        resetCursorBlink(now);
+        playSfx(SFX_SWITCH);
+    }
+
     if (ks.shift && !prevShiftDown) {
         shiftHadOtherKey = false;
     } else if (!ks.shift && prevShiftDown) {
-        if (!shiftHadOtherKey && !colorPickerOpen && !holdPopupOpen) {
+        if (!shiftHadOtherKey && !colorPickerOpen && !holdPopupOpen && !navMode) {
             if (shiftMode == SHIFT_OFF) {
                 shiftMode = SHIFT_ONCE;
                 lastShiftTapMs = now;
@@ -2415,6 +2767,7 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
             } else {
                 shiftMode = SHIFT_OFF;
             }
+            uiDirty = true;
         }
     }
     if (ks.shift && (curC.size() > 0 || tabRise || delRise || spRise || entRise)) {
@@ -2422,26 +2775,25 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
     }
     prevShiftDown = ks.shift;
 
-    // 2. Selettore Colore (hold Opt in CARD_EDIT)
     if (isCard && optRise && !holdPopupOpen) {
         colorPickerOpen = true;
         colorPickerIdx  = editColor;
         colorPickerCancel = false;
         holdActive = false;
+        uiDirty = true;
         playSfx(SFX_TRAY_OPEN);
     }
     if (colorPickerOpen) {
         if (escRise) {
             colorPickerCancel = true;
             colorPickerOpen = false;
+            uiDirty = true;
             playSfx(SFX_TRAY_CLOSE);
         } else {
-            bool mvL = (hasChar(curC, ';') && !hasChar(prevChars, ';')) || (hasChar(curC, ',') && !hasChar(prevChars, ',')) ||
-                       (hasHid(curH, HID_SEMICOLON) && !hasHid(prevHids, HID_SEMICOLON)) || (hasHid(curH, HID_COMMA) && !hasHid(prevHids, HID_COMMA));
-            bool mvR = (hasChar(curC, '.') && !hasChar(prevChars, '.')) || (hasChar(curC, '/') && !hasChar(prevChars, '/')) ||
-                       (hasHid(curH, HID_DOT) && !hasHid(prevHids, HID_DOT)) || (hasHid(curH, HID_SLASH) && !hasHid(prevHids, HID_SLASH)) || tabRise;
-            if (mvL) { colorPickerIdx = (colorPickerIdx + 4) % 5; playSfx(SFX_TICK, 0.86f + colorPickerIdx * 0.08f); }
-            if (mvR) { colorPickerIdx = (colorPickerIdx + 1) % 5; playSfx(SFX_TICK, 0.86f + colorPickerIdx * 0.08f); }
+            bool mvL = arrowLeftRise || arrowUpRise;
+            bool mvR = arrowRightRise || arrowDownRise || tabRise;
+            if (mvL) { colorPickerIdx = (colorPickerIdx + 4) % 5; uiDirty = true; playSfx(SFX_TICK, 0.86f + colorPickerIdx * 0.08f); }
+            if (mvR) { colorPickerIdx = (colorPickerIdx + 1) % 5; uiDirty = true; playSfx(SFX_TICK, 0.86f + colorPickerIdx * 0.08f); }
         }
         if (optFall) {
             if (!colorPickerCancel) {
@@ -2449,14 +2801,12 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
                 playSfx(SFX_SWITCH);
             }
             colorPickerOpen = false;
+            uiDirty = true;
         }
-        prevChars = curC; prevHids = curH;
-        prevOptDown = optDown; prevTabDown = tabDown; prevDelDown = delDown;
-        prevSpaceDown = spDown; prevEscDown = escDown;
+        syncPrev();
         return;
     }
 
-    // 3. Popup accenti / simboli (hold lettera)
     if (holdActive) {
         if (!hasCharCI(curC, holdKeyLower)) {
             if (holdPopupOpen && holdEntryIdx >= 0) {
@@ -2469,6 +2819,7 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
                         editCursor = holdInsertedPos + (int)repS.length();
                     }
                 }
+                resetCursorBlink(now);
                 playSfx(SFX_TICK, 0.82f);
             }
             holdActive = false;
@@ -2478,6 +2829,7 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
             if (!holdPopupOpen && (now - holdStartMs) >= ACCENT_HOLD_MS) {
                 holdPopupOpen = true;
                 holdPopupIdx = 0;
+                uiDirty = true;
                 playSfx(SFX_TICK, 1.15f);
             }
             if (holdPopupOpen) {
@@ -2485,32 +2837,34 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
                     holdPopupOpen = false;
                     holdActive = false;
                     holdEntryIdx = -1;
+                    uiDirty = true;
                 } else if (delRise) {
                     backspaceAtCursor();
                     holdPopupOpen = false;
                     holdActive = false;
                     holdEntryIdx = -1;
+                    uiDirty = true;
                 } else {
                     const AccentEntry& e = ACCENT_TABLE[holdEntryIdx];
                     bool mvL = false, mvR = tabRise;
-                    if (holdKeyLower != ';' && ((hasChar(curC, ';') && !hasChar(prevChars, ';')) || (hasHid(curH, HID_SEMICOLON) && !hasHid(prevHids, HID_SEMICOLON)))) mvL = true;
-                    if (holdKeyLower != ',' && ((hasChar(curC, ',') && !hasChar(prevChars, ',')) || (hasHid(curH, HID_COMMA) && !hasHid(prevHids, HID_COMMA)))) mvL = true;
-                    if (holdKeyLower != '.' && ((hasChar(curC, '.') && !hasChar(prevChars, '.')) || (hasHid(curH, HID_DOT) && !hasHid(prevHids, HID_DOT)))) mvR = true;
-                    if (holdKeyLower != '/' && ((hasChar(curC, '/') && !hasChar(prevChars, '/')) || (hasHid(curH, HID_SLASH) && !hasHid(prevHids, HID_SLASH)))) mvR = true;
-                    if (mvL) { holdPopupIdx = (holdPopupIdx + e.count - 1) % e.count; playSfx(SFX_TICK, 0.94f + holdPopupIdx * 0.05f); }
-                    if (mvR) { holdPopupIdx = (holdPopupIdx + 1) % e.count;           playSfx(SFX_TICK, 0.94f + holdPopupIdx * 0.05f); }
+                    if (holdKeyLower != ';' && arrowUpRise)    mvL = true;
+                    if (holdKeyLower != ',' && arrowLeftRise)  mvL = true;
+                    if (holdKeyLower != '.' && arrowDownRise)  mvR = true;
+                    if (holdKeyLower != '/' && arrowRightRise) mvR = true;
+                    if (mvL) { holdPopupIdx = (holdPopupIdx + e.count - 1) % e.count; uiDirty = true; playSfx(SFX_TICK, 0.94f + holdPopupIdx * 0.05f); }
+                    if (mvR) { holdPopupIdx = (holdPopupIdx + 1) % e.count;           uiDirty = true; playSfx(SFX_TICK, 0.94f + holdPopupIdx * 0.05f); }
                 }
-                prevChars = curC; prevHids = curH;
-                prevOptDown = optDown; prevTabDown = tabDown; prevDelDown = delDown;
-                prevSpaceDown = spDown; prevEscDown = escDown;
+                syncPrev();
                 return;
             }
         }
     }
 
-    // 4. Uscita Esc
     if (escRise) {
+        navMode = false;
+        heldArrowKey = 0;
         if (isCard) {
+            trayProgress = 0.0f;
             screen = SCR_STACK;
             applyOrientation(true);
             playSfx(SFX_TRAY_CLOSE);
@@ -2518,13 +2872,10 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
             saveNoteEditor();
             playSfx(SFX_SAVE);
         }
-        prevChars = curC; prevHids = curH;
-        prevOptDown = optDown; prevTabDown = tabDown; prevDelDown = delDown;
-        prevSpaceDown = spDown; prevEscDown = escDown;
+        syncPrev();
         return;
     }
 
-    // 5. Hold Enter per salvare / tap corto Enter per a capo
     if (entRise) {
         enterDown = true;
         enterSaveFired = false;
@@ -2533,36 +2884,40 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
     if (enterDown && !enterSaveFired && (now - enterStartMs) >= ENTER_SAVE_MS) {
         enterSaveFired = true;
         enterDown = false;
+        waitEnterRelease = true;
         if (isCard) saveCardEditor();
         else        saveNoteEditor();
         playSfx(SFX_SAVE);
-        prevChars = curC; prevHids = curH;
-        prevOptDown = optDown; prevTabDown = tabDown; prevDelDown = delDown;
-        prevSpaceDown = spDown; prevEscDown = escDown;
+        syncPrev();
         return;
     }
     if (entFall) {
         if (!enterSaveFired) {
-            if (isCard) {
+            if (navMode) {
+                navMode = false;
+                heldArrowKey = 0;
+                resetCursorBlink(now);
+                playSfx(SFX_SWITCH);
+            } else if (isCard) {
                 if (editFocus == 0) insertAtCursor("\n");
-                else { editFocus = 0; editCursor = (int)editField0.length(); editScroll = 0; }
+                else { editFocus = 0; editCursor = (int)editField0.length(); editScroll = 0; resetCursorBlink(now); }
             } else {
-                if (editFocus == 0) { editFocus = 1; editCursor = 0; editScroll = 0; }
+                if (editFocus == 0) { editFocus = 1; editCursor = 0; editScroll = 0; resetCursorBlink(now); }
                 else insertAtCursor("\n");
             }
         }
         enterDown = false;
         enterSaveFired = false;
+        uiDirty = true;
     }
 
-    // 6. Tab cambio campo
     if (tabRise) {
         editFocus = editFocus ? 0 : 1;
         editCursor = (int)curEditBuf().length();
         editScroll = 0;
+        resetCursorBlink(now);
     }
 
-    // 7. Backspace con auto-repeat (silenzioso)
     if (delRise) {
         backspaceAtCursor();
         delRepeatAt = now + REPEAT_DELAY_MS;
@@ -2571,29 +2926,32 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
         delRepeatAt = now + REPEAT_RATE_MS;
     }
 
-    // 8. Spazio con auto-repeat (silenzioso)
-    if (spRise) {
-        insertAtCursor(" ");
-        spaceRepeatAt = now + REPEAT_DELAY_MS;
-    } else if (spDown && now >= spaceRepeatAt) {
-        insertAtCursor(" ");
-        spaceRepeatAt = now + REPEAT_RATE_MS;
+    if (!navMode && !ks.fn && !hidAnyArrow) {
+        if (spRise) {
+            insertAtCursor(" ");
+            spaceRepeatAt = now + REPEAT_DELAY_MS;
+        } else if (spDown && now >= spaceRepeatAt) {
+            insertAtCursor(" ");
+            spaceRepeatAt = now + REPEAT_RATE_MS;
+        }
     }
 
-    // 9. Navigazione cursore con Fn + frecce (; up, . down, , left, / right)
-    if (ks.fn) {
+    // Spostamento cursore: modalità NAV (Ctrl), Fn + frecce oppure frecce USB HID dirette
+    if (navMode || ks.fn || hidAnyArrow) {
         char navKey = 0;
-        if ((hasHid(curH, HID_SEMICOLON) && !hasHid(prevHids, HID_SEMICOLON)) || (hasChar(curC, ';') && !hasChar(prevChars, ';'))) navKey = 'U';
-        if ((hasHid(curH, HID_DOT)       && !hasHid(prevHids, HID_DOT))       || (hasChar(curC, '.') && !hasChar(prevChars, '.'))) navKey = 'D';
-        if ((hasHid(curH, HID_COMMA)     && !hasHid(prevHids, HID_COMMA))     || (hasChar(curC, ',') && !hasChar(prevChars, ','))) navKey = 'L';
-        if ((hasHid(curH, HID_SLASH)     && !hasHid(prevHids, HID_SLASH))     || (hasChar(curC, '/') && !hasChar(prevChars, '/'))) navKey = 'R';
+        if (arrowUpRise)    navKey = 'U';
+        if (arrowDownRise)  navKey = 'D';
+        if (arrowLeftRise)  navKey = 'L';
+        if (arrowRightRise) navKey = 'R';
 
         auto runNav = [&](char k) {
             String& buf = curEditBuf();
+            int oldCur = editCursor;
             if (k == 'L') editCursor = prevUtf8Pos(buf, editCursor);
             if (k == 'R') editCursor = nextUtf8Pos(buf, editCursor);
             if (k == 'U') moveCursorVert(-1);
             if (k == 'D') moveCursorVert(1);
+            if (editCursor != oldCur) resetCursorBlink(now);
         };
 
         if (navKey) {
@@ -2602,25 +2960,22 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
             arrowRepeatAt = now + REPEAT_DELAY_MS;
         } else if (heldArrowKey) {
             bool still =
-                (heldArrowKey == 'U' && (hasHid(curH, HID_SEMICOLON) || hasChar(curC, ';'))) ||
-                (heldArrowKey == 'D' && (hasHid(curH, HID_DOT)       || hasChar(curC, '.'))) ||
-                (heldArrowKey == 'L' && (hasHid(curH, HID_COMMA)     || hasChar(curC, ','))) ||
-                (heldArrowKey == 'R' && (hasHid(curH, HID_SLASH)     || hasChar(curC, '/')));
+                (heldArrowKey == 'U' && arrowUpNow) ||
+                (heldArrowKey == 'D' && arrowDownNow) ||
+                (heldArrowKey == 'L' && arrowLeftNow) ||
+                (heldArrowKey == 'R' && arrowRightNow);
             if (!still) heldArrowKey = 0;
             else if (now >= arrowRepeatAt) {
                 runNav(heldArrowKey);
                 arrowRepeatAt = now + REPEAT_RATE_MS;
             }
         }
-        prevChars = curC; prevHids = curH;
-        prevOptDown = optDown; prevTabDown = tabDown; prevDelDown = delDown;
-        prevSpaceDown = spDown; prevEscDown = escDown;
+        syncPrev();
         return;
     } else {
         heldArrowKey = 0;
     }
 
-    // 10. Nuovi caratteri stampabili (silenzioso)
     for (char c : curC) {
         if (c == '`' || c == 0x1B || c == '\n' || c == '\r' || c == '\t' || c == ' ') continue;
         if ((uint8_t)c < 0x20 || (uint8_t)c > 0x7E) continue;
@@ -2650,25 +3005,76 @@ static void handleEditorInput(const Keyboard_Class::KeysState& ks, uint32_t now)
         }
     }
 
-    prevChars = curC; prevHids = curH;
-    prevOptDown = optDown; prevTabDown = tabDown; prevDelDown = delDown;
-    prevSpaceDown = spDown; prevEscDown = escDown;
+    syncPrev();
 }
 
 static void updateInput() {
     uint32_t now = millis();
     auto ks = M5Cardputer.Keyboard.keysState();
+    const std::vector<char>& curC = ks.word;
+    const std::vector<uint8_t>& curH = ks.hid_keys;
 
-    if (archivePending && (now - archivePendingAt) > CONFIRM_TIMEOUT_MS) archivePending = false;
-    if (delPending && (now - delPendingAt) > CONFIRM_TIMEOUT_MS) delPending = false;
+    bool rawEnter = ks.enter || hasHid(curH, HID_ENTER);
+    bool rawSpace = ks.space || hasHid(curH, HID_SPACE);
+    bool anyKey = !curC.empty() || !curH.empty() || rawEnter || rawSpace ||
+                  ks.del || ks.tab || ks.opt || ks.fn || ks.shift || ks.ctrl || ks.alt ||
+                  M5Cardputer.BtnA.isPressed();
+
+    // Se lo schermo è spento: qualsiasi tasto (o G0) lo risveglia e viene assorbito
+    if (screenAsleep) {
+        if (anyKey) {
+            lastActivityMs = now;
+            waitWakeRelease = true;
+            prevChars = curC; prevHids = curH;
+            prevOptDown = ks.opt;
+            prevCtrlDown = ks.ctrl;
+            prevTabDown = ks.tab || hasHid(curH, HID_TAB);
+            prevDelDown = ks.del || hasHid(curH, HID_BACKSPACE);
+            prevSpaceDown = rawSpace;
+            enterDown = rawEnter;
+            prevEscDown = hasHid(curH, HID_ESC) || hasChar(curC, 0x1B) || hasChar(curC, '`') || (ks.fn && hasHid(curH, HID_GRAVE));
+            prevShiftDown = ks.shift;
+            wakeScreen();
+        }
+        return;
+    }
+
+    if (waitWakeRelease) {
+        lastActivityMs = now;
+        if (!anyKey) waitWakeRelease = false;
+        prevChars = curC; prevHids = curH;
+        prevOptDown = ks.opt;
+        prevCtrlDown = ks.ctrl;
+        prevTabDown = ks.tab || hasHid(curH, HID_TAB);
+        prevDelDown = ks.del || hasHid(curH, HID_BACKSPACE);
+        prevSpaceDown = false;
+        enterDown = false;
+        prevEscDown = hasHid(curH, HID_ESC) || hasChar(curC, 0x1B) || hasChar(curC, '`') || (ks.fn && hasHid(curH, HID_GRAVE));
+        prevShiftDown = ks.shift;
+        return;
+    }
+
+    if (anyKey) {
+        lastActivityMs = now;
+        if (screenDimmed) {
+            screenDimmed = false;
+            M5Cardputer.Display.setBrightness(BRIGHTNESS_LEVELS[settings.brightIdx]);
+        }
+    }
+
+    if (!rawEnter) waitEnterRelease = false;
+    if (!rawSpace) waitSpaceRelease = false;
+
+    if (archivePending && (now - archivePendingAt) > CONFIRM_TIMEOUT_MS) { archivePending = false; uiDirty = true; }
+    if (delPending && (now - delPendingAt) > CONFIRM_TIMEOUT_MS)         { delPending = false;     uiDirty = true; }
+    if (osdMax > 0 && (int32_t)(now - osdUntilMs) >= 0)                  { osdMax = 0; osdUntilMs = 0; uiDirty = true; }
 
     if (screen == SCR_CARD_EDIT || screen == SCR_NOTE_EDIT) {
         handleEditorInput(ks, now);
         return;
     }
 
-    const std::vector<char>& curC = ks.word;
-    const std::vector<uint8_t>& curH = ks.hid_keys;
+    ScreenMode prevScreen = screen;
 
     auto keyEdge = [&](char c, char alt, uint8_t hid) {
         bool cur = hasChar(curC, c) || (alt && hasChar(curC, alt)) || hasHid(curH, hid);
@@ -2681,22 +3087,29 @@ static void updateInput() {
     bool rawComma = keyEdge(',', 0, HID_COMMA);
     bool rawSlash = keyEdge('/', 0, HID_SLASH);
 
-    bool okRise  = ((ks.enter || hasHid(curH, HID_ENTER)) && !enterDown) || ((ks.space || hasHid(curH, HID_SPACE)) && !prevSpaceDown);
-    bool delRise = (ks.del || hasHid(curH, HID_BACKSPACE)) && !prevDelDown;
-    bool escRise = (hasHid(curH, HID_ESC) || hasChar(curC, 0x1B) || hasChar(curC, '`') || (ks.fn && hasHid(curH, HID_GRAVE))) && !prevEscDown;
+    // Su schermate verticali invertiamo i tasti se rotazione 180°
+    bool vLeft  = (settings.vertRot == 2) ? rawDot   : rawSemi;
+    bool vRight = (settings.vertRot == 2) ? rawSemi  : rawDot;
+    bool vUp    = (settings.vertRot == 2) ? rawComma : rawSlash;
+    bool vDown  = (settings.vertRot == 2) ? rawSlash : rawComma;
+
+    bool effEnter = rawEnter && !waitEnterRelease;
+    bool effSpace = rawSpace && !waitSpaceRelease;
+    bool okRise   = (effEnter && !enterDown) || (effSpace && !prevSpaceDown);
+    bool delRise  = (ks.del || hasHid(curH, HID_BACKSPACE)) && !prevDelDown;
+    bool escRise  = (hasHid(curH, HID_ESC) || hasChar(curC, 0x1B) || hasChar(curC, '`') || (ks.fn && hasHid(curH, HID_GRAVE))) && !prevEscDown;
 
     if (screen == SCR_STACK) {
-        // Quick keys sulla fila numerica: 0/9 volume, 8 muto, =/- luminosita
         bool volUp   = keyEdge('0', ')', HID_0);
         bool volDown = keyEdge('9', '(', HID_9);
         bool muteTog = keyEdge('8', '*', HID_8);
         bool briUp   = keyEdge('=', '+', HID_EQUAL);
         bool briDown = keyEdge('-', '_', HID_MINUS);
 
-        handleVerticalStack(rawSemi, rawDot, rawSlash, rawComma, okRise,
+        handleVerticalStack(vLeft, vRight, vUp, vDown, okRise,
                             volUp, volDown, muteTog, briUp, briDown);
     } else if (screen == SCR_TRAY) {
-        handleTray(rawSemi, rawDot, rawSlash, rawComma, okRise, escRise);
+        handleTray(vLeft, vRight, vUp, vDown, okRise, escRise);
     } else if (screen == SCR_ARCH) {
         handleArchive(rawSemi, rawDot, okRise, delRise, escRise);
     } else if (screen == SCR_NOTE_LIST) {
@@ -2705,13 +3118,20 @@ static void updateInput() {
         handleOptions(rawSemi, rawDot, rawComma, rawSlash, okRise, escRise);
     }
 
+    if (screen != prevScreen) {
+        uiDirty = true;
+        if (rawEnter) { waitEnterRelease = true; effEnter = false; }
+        if (rawSpace) { waitSpaceRelease = true; effSpace = false; }
+    }
+
     prevChars     = curC;
     prevHids      = curH;
     prevOptDown   = ks.opt;
+    prevCtrlDown  = ks.ctrl;
     prevTabDown   = ks.tab || hasHid(curH, HID_TAB);
     prevDelDown   = ks.del || hasHid(curH, HID_BACKSPACE);
-    prevSpaceDown = ks.space || hasHid(curH, HID_SPACE);
-    enterDown     = ks.enter || hasHid(curH, HID_ENTER);
+    prevSpaceDown = effSpace;
+    enterDown     = effEnter;
     prevEscDown   = hasHid(curH, HID_ESC) || hasChar(curC, 0x1B) || hasChar(curC, '`') || (ks.fn && hasHid(curH, HID_GRAVE));
     prevShiftDown = ks.shift;
 }
@@ -2726,23 +3146,25 @@ void setup() {
     prefs.begin("stackpad", false);
 
     SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-    sdAvailable = SD.begin(SD_CS_PIN, SPI, 25000000);
-    if (!sdAvailable) sdAvailable = SD.begin(SD_CS_PIN, SPI, 4000000);
+    sdAvailable = SD.begin(SD_CS_PIN, SPI, 4000000);
 
     loadAll();
-
-    if (!M5Cardputer.Speaker.isEnabled()) {
-        M5Cardputer.Speaker.begin();
-    }
     applyVolume();
 
     M5Cardputer.Display.setBrightness(BRIGHTNESS_LEVELS[settings.brightIdx]);
-    isVertical = false; // forza inizializzazione sprite in applyOrientation
+    isVertical = false;
     applyOrientation(true);
+    initFontWidthCache();
+
+    // Frequenza operativa bilanciata (APB resta a 80 MHz)
+    setCpuFrequencyMhz(CPU_FREQ_ACTIVE);
 
     batLevel = M5Cardputer.Power.getBatteryLevel();
     lastBatMs = millis();
     lastFrameMs = millis();
+    lastActivityMs = millis();
+    cursorBlinkEpoch = millis();
+    uiDirty = true;
 }
 
 void loop() {
@@ -2753,16 +3175,77 @@ void loop() {
     lastFrameMs = now;
     if (dt > 0.1f) dt = 0.1f;
 
-    if (now - lastBatMs >= 5000) {
-        batLevel = M5Cardputer.Power.getBatteryLevel();
-        lastBatMs = now;
+    updateInput();
+    updatePowerTimeout(now);
+
+    if (screenAsleep) {
+        delay(60);
+        return;
     }
 
-    if (fabsf(animSlideX) > 0.5f) animSlideX *= powf(0.0005f, dt); else animSlideX = 0.0f;
-    if (fabsf(animArchY)  > 0.5f) animArchY  *= powf(0.0005f, dt); else animArchY  = 0.0f;
+    // Aggiorna batteria ogni 15s e ridisegna solo se la % è cambiata su schermata verticale
+    if (now - lastBatMs >= BAT_POLL_MS) {
+        lastBatMs = now;
+        int nb = M5Cardputer.Power.getBatteryLevel();
+        if (nb != batLevel) {
+            batLevel = nb;
+            if (screen == SCR_STACK || screen == SCR_TRAY) uiDirty = true;
+        }
+    }
 
-    updateInput();
-    renderCurrent();
+    // Animazioni card / vassoio (solo quando attive)
+    bool animating = false;
+    if (fabsf(animSlideX) > 0.5f) {
+        animSlideX *= powf(0.0005f, dt);
+        animating = true;
+    } else if (animSlideX != 0.0f) {
+        animSlideX = 0.0f;
+        animating = true;
+    }
 
-    delay(10);
+    if (fabsf(animArchY) > 0.5f) {
+        animArchY *= powf(0.0005f, dt);
+        animating = true;
+    } else if (animArchY != 0.0f) {
+        animArchY = 0.0f;
+        animating = true;
+    }
+
+    if (screen == SCR_STACK || screen == SCR_TRAY) {
+        float target = (screen == SCR_TRAY) ? 1.0f : 0.0f;
+        if (fabsf(target - trayProgress) >= 0.01f) {
+            float k = 1.0f - powf(0.000005f, dt);
+            trayProgress += (target - trayProgress) * k;
+            animating = true;
+        } else if (trayProgress != target) {
+            trayProgress = target;
+            animating = true;
+        }
+    } else {
+        trayProgress = 0.0f;
+    }
+
+    if (animating) uiDirty = true;
+
+    // Negli editor ridisegna solo al cambio fase del cursore o durante la barra di salvataggio
+    bool holdProgressActive = false;
+    if (screen == SCR_CARD_EDIT || screen == SCR_NOTE_EDIT) {
+        bool blinkNow = (((now - cursorBlinkEpoch) / 480) % 2) == 0;
+        if (blinkNow != prevCursorBlink) {
+            prevCursorBlink = blinkNow;
+            uiDirty = true;
+        }
+        if (enterDown && !enterSaveFired && (now - enterStartMs) > 110) {
+            holdProgressActive = true;
+            uiDirty = true;
+        }
+    }
+
+    if (uiDirty) {
+        uiDirty = false;
+        renderCurrent();
+    }
+
+    if (animating || holdProgressActive || holdActive || heldArrowKey != 0) delay(12);
+    else                                                                     delay(20);
 }
